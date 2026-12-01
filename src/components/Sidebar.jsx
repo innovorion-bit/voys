@@ -19,7 +19,7 @@ import {
   Trash2,
   Mic,
   MicOff,
-  Headphones,
+  Monitor,
   LogOut
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -320,9 +320,9 @@ export const Sidebar = React.memo(({
   activeCallChannelId = null,
   isVoiceConnected = false,
   isMuted = false,
-  isDeafened = false,
+  isScreenSharing = false,
   onToggleMute = null,
-  onToggleDeafen = null,
+  onToggleScreenShare = null,
   onLeaveCall = null,
   voiceMembers = [],
   presences = {},
@@ -2655,7 +2655,7 @@ export const Sidebar = React.memo(({
         };
 
         return (
-          <div className="px-3 py-2.5 bg-[#0c0d11] border-t border-emerald-500/20 flex items-center justify-between gap-2 flex-shrink-0">
+          <div className="px-3.5 py-2.5 bg-[#0a0a0c] sidebar-bottom-bar border-t border-white/[0.06] flex items-center justify-between gap-2 flex-shrink-0">
             <button
               type="button"
               onClick={handleOpenCallRoom}
@@ -2663,13 +2663,13 @@ export const Sidebar = React.memo(({
               title="Aktif sesli sohbete git"
             >
               <div className="flex items-center space-x-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
-                <span className="text-[11px] font-bold text-emerald-400 truncate">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 flex-shrink-0" />
+                <span className="text-[11px] font-semibold text-emerald-400 truncate">
                   Ses Bağlantısı Kuruldu
                 </span>
               </div>
               <div className="text-[11px] text-gray-300 group-hover:text-white truncate transition mt-0.5">
-                {sessionLabel} · {Math.max(callMembersList.length, 1)} kişi
+                {sessionLabel}
               </div>
             </button>
 
@@ -2677,34 +2677,30 @@ export const Sidebar = React.memo(({
               <button
                 type="button"
                 onClick={() => onToggleMute?.()}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                  isMuted
-                    ? 'bg-rose-500/20 text-rose-400 hover:bg-rose-500/30'
-                    : 'bg-white/5 text-gray-300 hover:text-white hover:bg-white/10'
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer hover:bg-white/10 ${
+                  isMuted ? 'text-rose-400 hover:text-rose-300' : 'text-gray-400 hover:text-white'
                 }`}
                 title={isMuted ? 'Mikrofonu Aç' : 'Mikrofonu Kapat'}
               >
-                {isMuted ? <MicOff size={14} /> : <Mic size={14} />}
+                {isMuted ? <MicOff size={15} /> : <Mic size={15} />}
               </button>
               <button
                 type="button"
-                onClick={() => onToggleDeafen?.()}
-                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
-                  isDeafened
-                    ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
-                    : 'bg-white/5 text-gray-300 hover:text-white hover:bg-white/10'
+                onClick={() => onToggleScreenShare?.()}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer hover:bg-white/10 ${
+                  isScreenSharing ? 'text-purple-400 hover:text-purple-300' : 'text-gray-400 hover:text-white'
                 }`}
-                title={isDeafened ? 'Sağırlaştırmayı Kapat' : 'Sağırlaştır'}
+                title={isScreenSharing ? 'Ekran Paylaşımını Durdur' : 'Ekran Paylaş'}
               >
-                <Headphones size={14} />
+                <Monitor size={15} />
               </button>
               <button
                 type="button"
                 onClick={() => onLeaveCall?.()}
-                className="w-7 h-7 rounded-lg bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white flex items-center justify-center transition cursor-pointer"
+                className="w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer hover:bg-white/10 text-rose-400 hover:text-rose-300"
                 title="Sesli Sohbetten Ayrıl"
               >
-                <LogOut size={14} />
+                <LogOut size={15} />
               </button>
             </div>
           </div>

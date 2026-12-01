@@ -2430,9 +2430,9 @@ function StanduppApp() {
           activeCallChannelId={activeCallChannelId}
           isVoiceConnected={isConnected}
           isMuted={isMuted}
-          isDeafened={isDeafened}
+          isScreenSharing={isScreenSharing}
           onToggleMute={handleToggleMute}
-          onToggleDeafen={toggleDeafen}
+          onToggleScreenShare={toggleScreenShare}
           onLeaveCall={handleLeaveCall}
           voiceMembers={voiceMembers}
           presences={presences}
