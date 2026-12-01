@@ -1,3 +1,5 @@
+import { ADMIN_USER_ID } from './userPurge.js';
+
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GENERIC_PLACEHOLDER_NAMES = new Set([
   'kullanıcı',
@@ -645,7 +647,11 @@ export const partitionSidebarGroupMembers = ({
       }
     }
 
-    if (!matchedMember) {
+    const isAdminParticipant =
+      Boolean(cm.isAdmin) ||
+      rawCandidates.some((cid) => cid.toLowerCase() === ADMIN_USER_ID.toLowerCase());
+
+    if (!matchedMember && !isAdminParticipant) {
       // Member does not belong to the current channel or DM - do NOT add to voiceMembers
       return;
     }

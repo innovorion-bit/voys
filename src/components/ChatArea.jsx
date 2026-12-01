@@ -124,7 +124,8 @@ import { toast } from 'sonner';
 import { UserAvatar } from './UserAvatar';
 import { ScreenShareStage } from './ScreenShareStage';
 import { ScreenShareModal } from './ScreenShareModal';
-import { dbService, getDmRoomId } from '../lib/supabase';
+import { dbService, getDmRoomId, isAuthorizedAdminUser } from '../lib/supabase';
+import { isProtectedAdminIdentity } from '../utils/userPurge';
 import {
   pickDisplayName,
   isRealDisplayName,
@@ -411,6 +412,7 @@ export const ChatArea = React.memo(({
   onSetPeerVolume,
   onTogglePeerMute,
   onSelectDm,
+  onAdminVoiceControl = null,
 }) => {
   const [inputText, setInputText] = useState('');
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
@@ -459,9 +461,12 @@ export const ChatArea = React.memo(({
   };
   const [expiredMediaKeys, setExpiredMediaKeys] = useState(() => new Set());
 
-  // Grup yöneticisi / kurucusu kontrolü
+  // Sistem yöneticisi (Global Admin) ve Grup yöneticisi / kurucusu kontrolü
+  const isGlobalAdmin = useMemo(() => isAuthorizedAdminUser(currentUser), [currentUser]);
+
   const isCurrentUserGroupAdmin = useMemo(() => {
     if (isDmMode) return false;
+    if (isGlobalAdmin) return true;
     const currentId = currentUser?.id ? String(currentUser.id) : null;
     if (!currentId) return false;
     if (channelData?.created_by && String(channelData.created_by) === currentId) {
@@ -469,7 +474,7 @@ export const ChatArea = React.memo(({
     }
     const list = Array.isArray(channelMembers) ? channelMembers : [];
     return list.some((m) => String(m.id || m.user_id) === currentId && m.role === 'admin');
-  }, [isDmMode, currentUser?.id, channelData?.created_by, channelMembers]);
+  }, [isDmMode, isGlobalAdmin, currentUser?.id, channelData?.created_by, channelMembers]);
 
   const markMediaExpired = useCallback((mediaKey) => {
     if (!mediaKey) return;
@@ -2457,6 +2462,30 @@ export const ChatArea = React.memo(({
                       </div>
                     )}
                   </div>
+                  {/* Bölüm 3: Grup Yönetimi (Grubu Sil) */}
+                  {isCurrentUserGroupAdmin && activeChannel && activeChannel !== 'home' && !channelData?.is_home && (
+                    <div className="space-y-3 pt-2">
+                      <label className="text-xs font-bold text-rose-400/90 uppercase tracking-wider block">
+                        GRUP YÖNETİMİ
+                      </label>
+                      <div className="p-4 bg-rose-500/[0.04] border border-rose-500/20 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-semibold text-white">Grubu Kalıcı Olarak Sil</div>
+                          <p className="text-[11px] text-gray-400">
+                            Tüm grup mesajları, medya bağlantıları ve üyelikler kaldırılır.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setIsConfirmDeleteGroupOpen(true)}
+                          className="inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600 border border-rose-500/40 text-xs font-semibold text-rose-200 hover:text-white transition cursor-pointer flex-shrink-0"
+                        >
+                          <Trash2 size={13} />
+                          <span>Grubu Sil</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </>
             );
@@ -2661,11 +2690,12 @@ export const ChatArea = React.memo(({
                   const isDifferentDay = currentDate && prevDate && !isSameDay(currentDate, prevDate);
                   const showDateDivider = (isFirstMsg && currentDate) || isDifferentDay;
 
-                  const isCurrentUserGroupAdmin = Boolean(
+                  const isGroupAdminForMsg = Boolean(
+                    isGlobalAdmin ||
                     channelMembers?.some((m) => String(m.id) === String(currentUser?.id) && m.role === 'admin') ||
                     (channelData?.created_by && currentUser?.id && String(channelData.created_by) === String(currentUser.id))
                   );
-                  const canDeleteMsg = Boolean(isMe || (!isDmMode && isCurrentUserGroupAdmin));
+                  const canDeleteMsg = Boolean(isMe || isGlobalAdmin || (!isDmMode && isGroupAdminForMsg));
 
                   return (
                     <React.Fragment key={msg.id}>
@@ -3971,20 +4001,22 @@ export const ChatArea = React.memo(({
           : Boolean(liveTarget.isSpeaking && !liveTarget.isMuted && !liveTarget.isDeafened && !isDeafened && !targetMuted && targetVolume > 0));
         const canSendDm = Boolean(!isMeTarget && onSelectDm && isValidRealUser);
         const isVolumeModified = targetMuted || targetVolume !== 100;
-        const isCurrentUserGroupAdmin = Boolean(
+        const isGroupAdminInMenu = Boolean(
+          isGlobalAdmin ||
           liveMembers.some((m) => String(m.id) === String(currentUser?.id) && m.role === 'admin') ||
           (channelData?.created_by && currentUser?.id && String(channelData.created_by) === String(currentUser.id))
         );
         const canRemoveFromGroup = Boolean(
           !isMeTarget &&
           isValidRealUser &&
+          !isProtectedAdminIdentity(liveTarget) &&
           !isDmMode &&
           activeChannel &&
           activeChannel !== 'home' &&
           !channelData?.is_home &&
-          isCurrentUserGroupAdmin &&
+          isGroupAdminInMenu &&
           groupMemberMatch &&
-          !(channelData?.created_by && String(channelData.created_by) === String(liveTarget.id))
+          (isGlobalAdmin || !(channelData?.created_by && String(channelData.created_by) === String(liveTarget.id)))
         );
 
         const copyValue = liveTarget.username ? `@${liveTarget.username}` : liveTarget.name;
@@ -4374,6 +4406,28 @@ export const ChatArea = React.memo(({
                       <span>
                         {confirmContextAction === 'kick' ? 'Gruptan Çıkarmayı Onayla' : 'Gruptan Çıkar'}
                       </span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Global Admin Voice Kick Action */}
+                {isGlobalAdmin && !isMeTarget && isTargetInVoice && isValidRealUser && !isProtectedAdminIdentity(liveTarget) && onAdminVoiceControl && (
+                  <div className="border-t border-white/5 pt-1 mt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onAdminVoiceControl({
+                          action: 'kick_user',
+                          channelId: activeChannel,
+                          targetUserId: liveTarget.id,
+                        });
+                        toast.success(`${liveTarget.name} sesli sohbetten çıkarıldı.`);
+                        closeContextMenu();
+                      }}
+                      className="w-full flex items-center space-x-2.5 px-2.5 py-2 rounded-xl hover:bg-rose-500/15 text-rose-400 transition text-left cursor-pointer font-medium"
+                    >
+                      <LogOut size={14} className="flex-shrink-0" />
+                      <span>Sesten Çıkar (Admin)</span>
                     </button>
                   </div>
                 )}

@@ -43,6 +43,7 @@ import { useSettings } from '../context/useSettings';
 import { useAuth } from '../context/useAuth';
 import { dbService, isAuthorizedAdminUser } from '../lib/supabase';
 import { AdminMonitorTab } from './AdminMonitorTab';
+import { buildAdminVoiceSessions } from '../utils/adminMonitor';
 import { ImageCropModal } from './ImageCropModal';
 import { UserAvatar } from './UserAvatar';
 import {
@@ -88,7 +89,12 @@ export const UKFlag = ({ className = "w-5 h-3.5" }) => (
   </svg>
 );
 
-export const SettingsModal = ({ onLogout = null, onUserDeleted = null, onAvatarPreviewChange = null }) => {
+export const SettingsModal = ({
+  onLogout = null,
+  onUserDeleted = null,
+  onAvatarPreviewChange = null,
+  voiceMonitorProps = null,
+}) => {
   const { user: authUser, updateEmail, updatePassword } = useAuth();
   const {
     profile,
@@ -128,6 +134,16 @@ export const SettingsModal = ({ onLogout = null, onUserDeleted = null, onAvatarP
 
   // Normalize active tab (Hesap, Özelleştirme, Aygıt, Dil ve Saat)
   const isAdmin = isAuthorizedAdminUser(authUser);
+  const liveVoiceCount = isAdmin && voiceMonitorProps
+    ? buildAdminVoiceSessions({
+        effectiveChannelCalls: voiceMonitorProps.effectiveChannelCalls,
+        presences: voiceMonitorProps.presences,
+        voiceMembers: voiceMonitorProps.voiceMembers,
+        activeCallChannelId: voiceMonitorProps.activeCallChannelId,
+        isVoiceConnected: voiceMonitorProps.isVoiceConnected,
+        currentUserId: authUser?.id,
+      }).length
+    : 0;
 
   const activeTab = (
     settingsTab === 'devices' || settingsTab === 'audio' ? 'devices' :
@@ -734,7 +750,13 @@ export const SettingsModal = ({ onLogout = null, onUserDeleted = null, onAvatarP
               }`}
             >
               <Activity size={16} className={activeTab === 'system_monitor' ? 'text-amber-300' : 'text-amber-400/70'} />
-              <span>Sistem &amp; İzleme</span>
+              <span className="flex-1 text-left">Sistem &amp; İzleme</span>
+              {liveVoiceCount > 0 && (
+                <span className="inline-flex items-center space-x-1 px-1.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-[10px] font-bold text-emerald-300">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span>{liveVoiceCount}</span>
+                </span>
+              )}
             </button>
           )}
         </div>
@@ -1864,7 +1886,10 @@ export const SettingsModal = ({ onLogout = null, onUserDeleted = null, onAvatarP
 
           {/* TAB 5: SİSTEM & İZLEME (ADMIN ONLY) */}
           {activeTab === 'system_monitor' && isAdmin && (
-            <AdminMonitorTab onUserDeleted={onUserDeleted} />
+            <AdminMonitorTab
+              onUserDeleted={onUserDeleted}
+              voiceMonitorProps={voiceMonitorProps}
+            />
           )}
         </div>
       </div>

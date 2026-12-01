@@ -1486,10 +1486,25 @@ export const dbService = {
       try {
         await supabase.from('channel_members').delete().in('channel_id', targetIds);
         await supabase.from('channel_messages').delete().in('channel_id', targetIds);
-        const { error } = await supabase.from('channels').delete().in('id', targetIds);
+        const { data: deletedRows, error } = await supabase
+          .from('channels')
+          .delete()
+          .in('id', targetIds)
+          .select('id');
         if (error) {
           console.error('Supabase deleteChannel error:', error);
           throw error;
+        }
+        if (!deletedRows || deletedRows.length === 0) {
+          const { data: stillExists } = await supabase
+            .from('channels')
+            .select('id')
+            .in('id', targetIds);
+          if (Array.isArray(stillExists) && stillExists.length > 0) {
+            throw new Error(
+              'Grup Supabase veritabanından silinemedi (RLS yetkisi eksik). Lütfen supabase/schema.sql dosyasındaki güncel politikaları SQL Editor üzerinden çalıştırın.'
+            );
+          }
         }
       } catch (err) {
         console.error('deleteChannel exception:', err);

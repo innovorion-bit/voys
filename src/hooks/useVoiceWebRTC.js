@@ -182,13 +182,21 @@ export const useVoiceWebRTC = () => {
   }, [cleanupLocalVAD]);
 
   // Connect to voice mesh
-  const connectVoice = useCallback(async (customPeerId = null, userName = 'Sen (You)', userMeta = null) => {
+  const connectVoice = useCallback(async (customPeerId = null, userName = 'Sen (You)', userMeta = null, options = {}) => {
     setAudioError(null);
+    const initialMuted = Boolean(options?.initialMuted);
+    isMutedRef.current = initialMuted;
+    setIsMuted(initialMuted);
+    peerService.isLocalMuted = initialMuted;
+
     try {
       // 1. Get user microphone access via navigator.mediaDevices.getUserMedia
       let stream = null;
       try {
         stream = await peerService.getLocalAudioStream();
+        if (initialMuted) {
+          peerService.setMicrophoneEnabled(false, false);
+        }
         setupLocalVAD(stream);
       } catch (micErr) {
         console.warn('Microphone permission delayed or denied:', micErr);
@@ -208,8 +216,11 @@ export const useVoiceWebRTC = () => {
       const id = await peerService.init(customPeerId, userName, userMeta);
       setMyPeerId(id);
       setIsConnected(true);
-      setIsMuted(false);
+      setIsMuted(initialMuted);
       setIsDeafened(false);
+      if (initialMuted) {
+        peerService.setMicrophoneEnabled(false, false);
+      }
 
       return id;
     } catch (err) {

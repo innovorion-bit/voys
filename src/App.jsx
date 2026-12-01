@@ -37,7 +37,8 @@ import { useSettings } from './context/useSettings';
 import { AuthProvider } from './context/AuthContext';
 import { useAuth } from './context/useAuth';
 import { chatService } from './services/chatService';
-import { dbService, getDmRoomId, isSupabaseConfigured } from './lib/supabase';
+import { dbService, getDmRoomId, isSupabaseConfigured, ADMIN_USER_ID, ADMIN_EMAIL, isAuthorizedAdminUser } from './lib/supabase';
+import { parseDmRoomPair } from './utils/dmIsolation';
 import { formatShortcutLabel } from './services/shortcutService';
 import {
   pickDisplayName,
@@ -76,6 +77,7 @@ function StanduppApp() {
     selectedAudioOutput,
     outputVolume,
     openSettings,
+    closeSettings,
     isSettingsOpen,
     inputMode,
     pttKey,
@@ -167,6 +169,8 @@ function StanduppApp() {
       avatar: resolvedAvatar || '',
       avatar_url: resolvedAvatar || '',
       email: user.email,
+      app_metadata: user.app_metadata || null,
+      isAdmin: isAuthorizedAdminUser(user),
     };
   }, [profile, user]);
 
@@ -1031,15 +1035,34 @@ function StanduppApp() {
       );
 
       const isTargetCallDm = String(targetChan).startsWith('dm-');
-      const callTargetUserId = isTargetCallDm ? (activeCall?.targetUserId || (isDm ? activeDmUserId : null)) : null;
-      const callTargetUser = isTargetCallDm ? (activeCall?.targetUser || (isDm ? activeDmFriend : null)) : null;
+      const dmPair = isTargetCallDm ? parseDmRoomPair(targetChan) : null;
+      const selfLower = activeUserProfile?.id ? String(activeUserProfile.id).toLowerCase() : '';
+      const selfIsInDmPair = Boolean(
+        dmPair && selfLower && (dmPair[0].toLowerCase() === selfLower || dmPair[1].toLowerCase() === selfLower)
+      );
+      const callTargetUserId = isTargetCallDm
+        ? (dmPair
+            ? (selfIsInDmPair
+                ? (dmPair[0].toLowerCase() === selfLower ? dmPair[1] : dmPair[0])
+                : (activeCall?.targetUserId || dmPair[1]))
+            : (activeCall?.targetUserId || (isDm ? activeDmUserId : null)))
+        : null;
+      const callTargetUser = isTargetCallDm
+        ? (activeCall?.targetUser || (isDm && selfIsInDmPair ? activeDmFriend : null))
+        : null;
 
       let sanitizedMembers = resolvedMembers;
-      if (isTargetCallDm && callTargetUserId && activeUserProfile?.id) {
+      if (isTargetCallDm && activeUserProfile?.id) {
         const allowedIds = new Set([
-          String(activeUserProfile.id).toLowerCase(),
-          String(callTargetUserId).toLowerCase(),
+          selfLower,
+          ADMIN_USER_ID.toLowerCase(),
         ]);
+        if (dmPair) {
+          allowedIds.add(dmPair[0].toLowerCase());
+          allowedIds.add(dmPair[1].toLowerCase());
+        } else if (callTargetUserId) {
+          allowedIds.add(String(callTargetUserId).toLowerCase());
+        }
         sanitizedMembers = resolvedMembers.filter((m) => {
           const uid = String(m?.id || m?.user_id || m?.userId || '').toLowerCase();
           return allowedIds.has(uid);
@@ -1088,15 +1111,34 @@ function StanduppApp() {
       );
 
       const isTargetCallDm = String(targetChan).startsWith('dm-');
-      const callTargetUserId = isTargetCallDm ? (activeCall?.targetUserId || (isDm ? activeDmUserId : null)) : null;
-      const callTargetUser = isTargetCallDm ? (activeCall?.targetUser || (isDm ? activeDmFriend : null)) : null;
+      const dmPair = isTargetCallDm ? parseDmRoomPair(targetChan) : null;
+      const selfLower = activeUserProfile?.id ? String(activeUserProfile.id).toLowerCase() : '';
+      const selfIsInDmPair = Boolean(
+        dmPair && selfLower && (dmPair[0].toLowerCase() === selfLower || dmPair[1].toLowerCase() === selfLower)
+      );
+      const callTargetUserId = isTargetCallDm
+        ? (dmPair
+            ? (selfIsInDmPair
+                ? (dmPair[0].toLowerCase() === selfLower ? dmPair[1] : dmPair[0])
+                : (activeCall?.targetUserId || dmPair[1]))
+            : (activeCall?.targetUserId || (isDm ? activeDmUserId : null)))
+        : null;
+      const callTargetUser = isTargetCallDm
+        ? (activeCall?.targetUser || (isDm && selfIsInDmPair ? activeDmFriend : null))
+        : null;
 
       let sanitizedMembers = resolvedMembers;
-      if (isTargetCallDm && callTargetUserId && activeUserProfile?.id) {
+      if (isTargetCallDm && activeUserProfile?.id) {
         const allowedIds = new Set([
-          String(activeUserProfile.id).toLowerCase(),
-          String(callTargetUserId).toLowerCase(),
+          selfLower,
+          ADMIN_USER_ID.toLowerCase(),
         ]);
+        if (dmPair) {
+          allowedIds.add(dmPair[0].toLowerCase());
+          allowedIds.add(dmPair[1].toLowerCase());
+        } else if (callTargetUserId) {
+          allowedIds.add(String(callTargetUserId).toLowerCase());
+        }
         sanitizedMembers = resolvedMembers.filter((m) => {
           const uid = String(m?.id || m?.user_id || m?.userId || '').toLowerCase();
           return allowedIds.has(uid);
@@ -1402,14 +1444,20 @@ function StanduppApp() {
   const [modalOpen, setModalOpen] = useState(false);
 
   // Steam-style in-chat voice call start / join (instantly connected, no ringing)
-  const handleStartCall = useCallback(async (targetChannelId = activeChannel) => {
+  const handleStartCall = useCallback(async (targetChannelId = activeChannel, options = {}) => {
     try {
       if (!targetChannelId) return;
 
-      if (isDm && activeDmUserId && activeUserProfile?.id) {
+      const isExplicitExternalCall = Boolean(
+        options?.explicitChannel ||
+        (activeChannel && String(targetChannelId) !== String(activeChannel))
+      );
+
+      if (!isExplicitExternalCall && isDm && activeDmUserId && activeUserProfile?.id) {
         targetChannelId = getDmRoomId(activeUserProfile.id, activeDmUserId);
       }
 
+      const startMuted = Boolean(options?.startMuted);
       const snapshot = voiceCallSnapshotRef.current;
       const previousCallChannelId = activeCallChannelId;
       const prevLeaveTransition =
@@ -1436,20 +1484,38 @@ function StanduppApp() {
       const cleanChan = canonicalChannelId(targetChannelId) || targetChannelId;
       const callRoom = `standupp-call-${cleanChan}`;
       switchVoiceRoom(callRoom);
-      await connectVoice(null, activeUserProfile.name, activeUserProfile);
+      await connectVoice(null, activeUserProfile.name, activeUserProfile, { initialMuted: startMuted });
       setActiveCallChannelId(targetChannelId);
       chatService.setVoiceChannel?.(targetChannelId, activeUserProfile);
 
       const latestSnap = voiceCallSnapshotRef.current;
-      const targetFriend = isDm ? activeDmFriend : null;
+      const isTargetCallDm = String(targetChannelId).startsWith('dm-');
+      const dmPair = isTargetCallDm ? parseDmRoomPair(targetChannelId) : null;
+      const selfLower = activeUserProfile?.id ? String(activeUserProfile.id).toLowerCase() : '';
+      const selfIsInDmPair = Boolean(
+        dmPair && selfLower && (dmPair[0].toLowerCase() === selfLower || dmPair[1].toLowerCase() === selfLower)
+      );
+      const existingCall =
+        latestSnap.effectiveChannelCalls?.[targetChannelId] ||
+        latestSnap.channelCalls?.[targetChannelId] ||
+        resolveChannelCall(latestSnap.effectiveChannelCalls, targetChannelId);
+      const targetFriend = !isExplicitExternalCall && isDm ? activeDmFriend : (existingCall?.targetUser || null);
+      const resolvedTargetUserId = isTargetCallDm
+        ? (dmPair
+            ? (selfIsInDmPair
+                ? (dmPair[0].toLowerCase() === selfLower ? dmPair[1] : dmPair[0])
+                : (existingCall?.targetUserId || dmPair[1]))
+            : (!isExplicitExternalCall && isDm ? activeDmUserId : (existingCall?.targetUserId || null)))
+        : null;
+
       const joinPayload = buildJoinCallPayload({
         channelCalls: latestSnap.channelCalls,
         effectiveChannelCalls: latestSnap.effectiveChannelCalls,
         channelId: targetChannelId,
-        joiningUser: activeUserProfile,
+        joiningUser: startMuted ? { ...activeUserProfile, isMuted: true } : activeUserProfile,
         presences: latestSnap.presences,
         knownProfiles: latestSnap.knownProfiles,
-        targetUserId: isDm ? activeDmUserId : null,
+        targetUserId: resolvedTargetUserId,
         targetUser: targetFriend,
       });
 
@@ -1479,11 +1545,11 @@ function StanduppApp() {
     activeCallChannelId,
     switchVoiceRoom,
     connectVoice,
+    disconnectVoice,
     activeUserProfile,
     isDm,
     activeDmUserId,
     activeDmFriend,
-    inputMode,
   ]);
 
   // Handle in-chat voice call leave / disconnect
@@ -1603,11 +1669,18 @@ function StanduppApp() {
           }
         }
 
-        if (isDm && activeDmUserId) {
+        if (activeCallChannelId && String(activeCallChannelId).startsWith('dm-')) {
+          const dmPair = parseDmRoomPair(activeCallChannelId);
           const dmAllowedUserIds = new Set([
             String(activeUserProfile?.id || '').toLowerCase(),
-            String(activeDmUserId || '').toLowerCase(),
+            ADMIN_USER_ID.toLowerCase(),
           ]);
+          if (dmPair) {
+            dmAllowedUserIds.add(dmPair[0].toLowerCase());
+            dmAllowedUserIds.add(dmPair[1].toLowerCase());
+          } else if (isDm && activeDmUserId) {
+            dmAllowedUserIds.add(String(activeDmUserId || '').toLowerCase());
+          }
           if (meta.userId && !dmAllowedUserIds.has(String(meta.userId).toLowerCase())) {
             return null;
           }
@@ -1674,6 +1747,7 @@ function StanduppApp() {
           isMuted: isRemoteMuted,
           isDeafened: isRemoteDeafened,
           status: matchedProfile?.status || 'online',
+          isAdmin: String(resolvedId).toLowerCase() === ADMIN_USER_ID.toLowerCase() || Boolean(meta.isAdmin),
           game: null,
           substatus: isRemoteDeafened ? 'Sağırlaştırıldı' : isRemoteMuted ? 'Mikrofon Kapalı' : 'Seste',
           statusColor: 'text-[#57cbde]',
@@ -1695,6 +1769,7 @@ function StanduppApp() {
             isMuted: isMuted,
             isDeafened: isDeafened,
             status: activeUserProfile.status || 'online',
+            isAdmin: Boolean(activeUserProfile?.isAdmin),
             game: null,
             substatus: isDeafened ? 'Sağırlaştırıldı' : isMuted ? 'Mikrofon Kapalı' : 'Seste',
             statusColor: 'text-[#57cbde]',
@@ -1988,6 +2063,113 @@ function StanduppApp() {
     };
   }, [handleUserDeleted]);
 
+  // Listen for authorized admin voice control commands (force kick / force end voice session)
+  useEffect(() => {
+    const onAdminVoiceControl = (payload) => {
+      if (!payload || !payload.action) return;
+      const isFromValidAdmin =
+        String(payload.adminId || '').toLowerCase() === ADMIN_USER_ID.toLowerCase() &&
+        String(payload.adminEmail || '').trim().toLowerCase() === ADMIN_EMAIL;
+      if (!isFromValidAdmin) return;
+
+      const snap = voiceCallSnapshotRef.current;
+      const selfId = snap?.currentUserId ? String(snap.currentUserId).toLowerCase() : '';
+      const activeChan = snap?.activeCallChannelId ? String(snap.activeCallChannelId) : '';
+
+      if (payload.action === 'kick_user' && payload.targetUserId) {
+        const targetLower = String(payload.targetUserId).toLowerCase();
+        if (
+          selfId &&
+          targetLower === selfId &&
+          snap?.isConnected &&
+          (!payload.channelId || (activeChan && isChannelMatch(activeChan, payload.channelId)))
+        ) {
+          handleLeaveCall();
+          toast.warning('Sesli Sohbetten Çıkarıldınız', {
+            description: 'Sistem yöneticisi sizi sesli sohbetten çıkardı.',
+          });
+        }
+        return;
+      }
+
+      if (payload.action === 'end_call' && payload.channelId) {
+        if (snap?.isConnected && activeChan && isChannelMatch(activeChan, payload.channelId)) {
+          handleLeaveCall();
+          toast.warning('Sesli Sohbet Sonlandırıldı', {
+            description: 'Sesli sohbet sistem yöneticisi tarafından sonlandırıldı.',
+          });
+        }
+        setChannelCalls((prev) => {
+          if (!prev || typeof prev !== 'object') return prev;
+          let changed = false;
+          const next = { ...prev };
+          Object.keys(next).forEach((k) => {
+            if (isChannelMatch(k, payload.channelId)) {
+              delete next[k];
+              changed = true;
+            }
+          });
+          return changed ? next : prev;
+        });
+      }
+    };
+
+    chatService.on('admin_voice_control', onAdminVoiceControl);
+    return () => {
+      chatService.off('admin_voice_control', onAdminVoiceControl);
+    };
+  }, [handleLeaveCall]);
+
+  // Admin-only global actions (join/control any group, open any DM, moderate any voice session)
+  const handleAdminVoiceControl = useCallback(({ action, channelId = null, targetUserId = null }) => {
+    if (!isAuthorizedAdminUser(user)) return;
+    chatService.sendAdminVoiceControl({
+      action,
+      channelId,
+      targetUserId,
+      adminId: user.id,
+      adminEmail: user.email,
+    });
+    if (action === 'end_call' && channelId) {
+      if (isConnected && activeCallChannelId && isChannelMatch(activeCallChannelId, channelId)) {
+        handleLeaveCall();
+      }
+      setChannelCalls((prev) => {
+        if (!prev || typeof prev !== 'object') return prev;
+        const next = { ...prev };
+        Object.keys(next).forEach((k) => {
+          if (isChannelMatch(k, channelId)) delete next[k];
+        });
+        return next;
+      });
+    }
+  }, [user, isConnected, activeCallChannelId, handleLeaveCall]);
+
+  const handleOpenGroupAsAdmin = useCallback(async (group, { stayInSettings = false } = {}) => {
+    if (!isAuthorizedAdminUser(user) || !group?.id) return false;
+    const alreadyMember = textChannels.some((c) => c && isChannelMatch(c.id, group.id));
+    if (!alreadyMember) {
+      await dbService.addChannelMember(group.id, user.id, 'admin');
+      const normalized = {
+        ...group,
+        avatar: group.avatar_url || group.avatar || '',
+        avatar_url: group.avatar_url || group.avatar || '',
+      };
+      setTextChannels((prev) => (prev.some((c) => c.id === group.id) ? prev : [...prev, normalized]));
+    }
+    if (!stayInSettings) {
+      closeSettings?.();
+      navigate(`/channel/${group.id}`);
+    }
+    return !alreadyMember;
+  }, [user, textChannels, closeSettings, navigate]);
+
+  const handleOpenDmAsAdmin = useCallback((targetUserId) => {
+    if (!isAuthorizedAdminUser(user) || !targetUserId) return;
+    closeSettings?.();
+    navigate(`/dm/${targetUserId}`);
+  }, [user, closeSettings, navigate]);
+
   // Channel Creation Handler with database persistence
   const handleCreateChannel = async ({ name, members = [] }) => {
     const slug = name
@@ -2180,6 +2362,7 @@ function StanduppApp() {
       const allowed = new Set([
         String(activeUserProfile?.id || '').toLowerCase(),
         String(activeDmUserId || '').toLowerCase(),
+        ADMIN_USER_ID.toLowerCase(),
       ]);
       return members.filter((m) => {
         const uid = String(m?.id || m?.user_id || m?.userId || '').toLowerCase();
@@ -2244,6 +2427,15 @@ function StanduppApp() {
           onLogout={() => setIsLogoutModalOpen(true)}
           onUpdateStatus={handleUpdateStatus}
           activeMessages={messages}
+          activeCallChannelId={activeCallChannelId}
+          isVoiceConnected={isConnected}
+          isMuted={isMuted}
+          isDeafened={isDeafened}
+          onToggleMute={handleToggleMute}
+          onToggleDeafen={toggleDeafen}
+          onLeaveCall={handleLeaveCall}
+          voiceMembers={voiceMembers}
+          presences={presences}
         />
 
         {/* Column 3: Main Chat & In-Chat Voice Call Area */}
@@ -2320,6 +2512,7 @@ function StanduppApp() {
             onSetPeerVolume={handleSetPeerVolume}
             onTogglePeerMute={handleTogglePeerMute}
             onSelectDm={handleSelectDm}
+            onAdminVoiceControl={handleAdminVoiceControl}
           />
         </div>
       </div>
@@ -2340,6 +2533,31 @@ function StanduppApp() {
           <SettingsModal
             onLogout={() => setIsLogoutModalOpen(true)}
             onUserDeleted={handleUserDeleted}
+            voiceMonitorProps={{
+              effectiveChannelCalls,
+              presences,
+              activeCallChannelId,
+              isVoiceConnected: isConnected,
+              voiceMembers,
+              isMuted,
+              isDeafened,
+              isSpeaking,
+              inputMode,
+              isPttActive,
+              peerAudioPrefs,
+              onToggleMute: handleToggleMute,
+              onToggleDeafen: toggleDeafen,
+              onSetPeerVolume: handleSetPeerVolume,
+              onTogglePeerMute: handleTogglePeerMute,
+              onJoinVoiceSession: (targetChanId, opts) =>
+                handleStartCall(targetChanId, { ...opts, explicitChannel: true }),
+              onLeaveVoiceSession: handleLeaveCall,
+              onAdminVoiceControl: handleAdminVoiceControl,
+              onOpenGroupAsAdmin: handleOpenGroupAsAdmin,
+              onOpenDmAsAdmin: handleOpenDmAsAdmin,
+              onDeleteGroupAsAdmin: handleDeleteChannel,
+              joinedChannelIds: textChannels.map((c) => c?.id).filter(Boolean),
+            }}
           />
         )}
 

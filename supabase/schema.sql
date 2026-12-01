@@ -436,3 +436,142 @@ $$;
 revoke all on function public.admin_get_user_storage_objects(uuid) from public, anon, authenticated;
 grant execute on function public.admin_get_user_storage_objects(uuid) to service_role;
 
+-- ==============================================================================
+-- 10. Global Application Admin Full-Control RLS Policies (Idempotent)
+-- ==============================================================================
+create or replace function public.is_app_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select (
+    auth.uid() = 'ba1e9bcb-ed19-4b81-8a29-2a8c89077f1a'::uuid
+    and coalesce(lower(auth.jwt()->>'email'), '') = 'emirhantuzeniletisim@gmail.com'
+    and coalesce(auth.jwt()->'app_metadata'->>'role', '') = 'admin'
+  );
+$$;
+
+grant execute on function public.is_app_admin() to authenticated;
+
+-- Channels: creators / group admins / app admin can update and delete
+drop policy if exists "Admins or creators can update channels" on public.channels;
+create policy "Admins or creators can update channels"
+  on public.channels for update
+  to authenticated
+  using (
+    public.is_app_admin()
+    or (select auth.uid()) = created_by
+    or exists (
+      select 1 from public.channel_members cm
+      where cm.channel_id = channels.id
+        and cm.user_id = (select auth.uid())
+        and cm.role = 'admin'
+    )
+  )
+  with check (
+    public.is_app_admin()
+    or (select auth.uid()) = created_by
+    or exists (
+      select 1 from public.channel_members cm
+      where cm.channel_id = channels.id
+        and cm.user_id = (select auth.uid())
+        and cm.role = 'admin'
+    )
+  );
+
+drop policy if exists "Admins or creators can delete channels" on public.channels;
+create policy "Admins or creators can delete channels"
+  on public.channels for delete
+  to authenticated
+  using (
+    public.is_app_admin()
+    or (select auth.uid()) = created_by
+    or exists (
+      select 1 from public.channel_members cm
+      where cm.channel_id = channels.id
+        and cm.user_id = (select auth.uid())
+        and cm.role = 'admin'
+    )
+  );
+
+-- Channel Members: app admin or channel admins can add/remove members
+drop policy if exists "Admins can manage channel members insert" on public.channel_members;
+create policy "Admins can manage channel members insert"
+  on public.channel_members for insert
+  to authenticated
+  with check (
+    public.is_app_admin()
+    or (select auth.uid()) = user_id
+    or exists (
+      select 1 from public.channels c
+      where c.id = channel_members.channel_id
+        and c.created_by = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.channel_members cm
+      where cm.channel_id = channel_members.channel_id
+        and cm.user_id = (select auth.uid())
+        and cm.role = 'admin'
+    )
+  );
+
+drop policy if exists "Admins can manage channel members delete" on public.channel_members;
+create policy "Admins can manage channel members delete"
+  on public.channel_members for delete
+  to authenticated
+  using (
+    public.is_app_admin()
+    or (select auth.uid()) = user_id
+    or exists (
+      select 1 from public.channels c
+      where c.id = channel_members.channel_id
+        and c.created_by = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.channel_members cm
+      where cm.channel_id = channel_members.channel_id
+        and cm.user_id = (select auth.uid())
+        and cm.role = 'admin'
+    )
+  );
+
+-- Channel Messages: senders, channel admins, and app admin can delete
+drop policy if exists "Admins or senders can delete channel messages" on public.channel_messages;
+create policy "Admins or senders can delete channel messages"
+  on public.channel_messages for delete
+  to authenticated
+  using (
+    public.is_app_admin()
+    or (select auth.uid())::text = sender_id
+    or exists (
+      select 1 from public.channels c
+      where c.id = channel_messages.channel_id
+        and c.created_by = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.channel_members cm
+      where cm.channel_id = channel_messages.channel_id
+        and cm.user_id = (select auth.uid())
+        and cm.role = 'admin'
+    )
+  );
+
+-- Direct Messages: app admin has full read & delete control
+drop policy if exists "App admin can manage direct messages" on public.direct_messages;
+create policy "App admin can manage direct messages"
+  on public.direct_messages for all
+  to authenticated
+  using (public.is_app_admin())
+  with check (public.is_app_admin());
+
+-- Profiles: app admin has full update control
+drop policy if exists "App admin can update profiles" on public.profiles;
+create policy "App admin can update profiles"
+  on public.profiles for update
+  to authenticated
+  using (public.is_app_admin())
+  with check (public.is_app_admin());
+
+

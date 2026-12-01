@@ -1,4 +1,6 @@
 import { pickDisplayName, isUuidLike, isChannelMatch } from './userDisplay.js';
+import { parseDmRoomPair } from './dmIsolation.js';
+import { ADMIN_USER_ID } from './userPurge.js';
 
 const PRESENCE_DEPARTURE_GRACE_MS = 1500;
 
@@ -333,9 +335,14 @@ export function buildJoinCallPayload({
   const rawMembers = joiningUser ? [...existingOtherMembers, joiningUser] : existingOtherMembers;
   let members = rawMembers;
 
-  // Strict DM boundary isolation: only participants of this specific DM can ever be members
+  // Strict DM boundary isolation: allow the two DM participants plus an authorized admin joining the room
   if (targetChan.startsWith('dm-')) {
-    const allowed = new Set();
+    const allowed = new Set([ADMIN_USER_ID.toLowerCase()]);
+    const dmPair = parseDmRoomPair(targetChan);
+    if (dmPair) {
+      allowed.add(dmPair[0].toLowerCase());
+      allowed.add(dmPair[1].toLowerCase());
+    }
     if (joiningId) allowed.add(String(joiningId).toLowerCase());
     if (targetUserId) allowed.add(String(targetUserId).toLowerCase());
     members = rawMembers.filter((m) => {
@@ -349,8 +356,8 @@ export function buildJoinCallPayload({
     active: true,
     stage: 'active',
     initiator: currentCall?.initiator || joiningUser || members[0] || null,
-    targetUserId,
-    targetUser,
+    targetUserId: targetUserId ?? currentCall?.targetUserId ?? null,
+    targetUser: targetUser ?? currentCall?.targetUser ?? null,
     count: members.length,
     members,
     receivedAt: now,

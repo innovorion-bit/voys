@@ -23,6 +23,8 @@ class RealtimeChatService {
       account_deleted: [],
       delete_message: [],
       clear_chat: [],
+      peer_mute_update: [],
+      admin_voice_control: [],
     };
   }
 
@@ -175,6 +177,8 @@ class RealtimeChatService {
             this.emitLocal('clear_chat', event.data.payload);
           } else if (event.data?.type === 'PEER_MUTE_UPDATE' && event.data.payload) {
             this.emitLocal('peer_mute_update', event.data.payload);
+          } else if (event.data?.type === 'ADMIN_VOICE_CONTROL' && event.data.payload) {
+            this.emitLocal('admin_voice_control', event.data.payload);
           }
         };
 
@@ -314,6 +318,11 @@ class RealtimeChatService {
           .on('broadcast', { event: 'typing' }, ({ payload }) => {
             if (payload) {
               this.emitLocal('typing', payload);
+            }
+          })
+          .on('broadcast', { event: 'admin_voice_control' }, ({ payload }) => {
+            if (payload) {
+              this.emitLocal('admin_voice_control', payload);
             }
           })
           .subscribe((status) => {
@@ -466,6 +475,7 @@ class RealtimeChatService {
       substatus: presenceData.substatus || '',
       isAway: presenceData.status === 'idle' || !!presenceData.isAway,
       isOnline,
+      isAdmin: Boolean(presenceData.isAdmin),
       voiceChannelId: isOnline ? voiceChannelId : null,
       timestamp: Date.now(),
     };
@@ -711,6 +721,42 @@ class RealtimeChatService {
     }
 
     this.emitLocal('account_deleted', payload);
+  }
+
+  // Broadcast admin voice control commands (e.g., kick participant or end a voice session)
+  sendAdminVoiceControl({ action, channelId = null, targetUserId = null, adminId = null, adminEmail = null }) {
+    if (!action) return;
+    const payload = {
+      action: String(action),
+      channelId: channelId ? String(channelId) : null,
+      targetUserId: targetUserId ? String(targetUserId) : null,
+      adminId: adminId ? String(adminId) : null,
+      adminEmail: adminEmail ? String(adminEmail).trim().toLowerCase() : null,
+      timestamp: Date.now(),
+    };
+
+    if (this.presenceBroadcastChannel) {
+      try {
+        this.presenceBroadcastChannel.postMessage({
+          type: 'ADMIN_VOICE_CONTROL',
+          payload,
+        });
+      } catch {}
+    }
+
+    if (isSupabaseConfigured && this.supabaseCallChannel) {
+      try {
+        this.supabaseCallChannel.send({
+          type: 'broadcast',
+          event: 'admin_voice_control',
+          payload,
+        });
+      } catch (err) {
+        console.warn('Supabase admin_voice_control broadcast error:', err);
+      }
+    }
+
+    this.emitLocal('admin_voice_control', payload);
   }
 
   // Broadcast single message deletion to connected clients and browser tabs

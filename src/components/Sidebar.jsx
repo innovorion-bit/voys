@@ -16,7 +16,11 @@ import {
   Plus,
   Users,
   AlertCircle,
-  Trash2
+  Trash2,
+  Mic,
+  MicOff,
+  Headphones,
+  LogOut
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { UserAvatar } from './UserAvatar';
@@ -25,6 +29,7 @@ import { getDmRoomId, localDb, dbService } from '../lib/supabase';
 import { chatService } from '../services/chatService';
 import { resolveDirectMessagePartner, parseDmRoomPair, isDirectMessageForPair } from '../utils/dmIsolation';
 import { resolveChannelCall, getCachedUserProfile, cacheUserProfiles, pickDisplayName } from '../utils/userDisplay';
+import { resolveVoiceSessionTitle } from '../utils/adminMonitor';
 import { updateAppBadge } from '../utils/appBadge';
 
 // Format message timestamp: HH:mm (today), DD.MM.YYYY (if 1 day or more has passed)
@@ -312,6 +317,15 @@ export const Sidebar = React.memo(({
   onCreateChannel = null,
   onUpdateStatus = null,
   activeMessages = [],
+  activeCallChannelId = null,
+  isVoiceConnected = false,
+  isMuted = false,
+  isDeafened = false,
+  onToggleMute = null,
+  onToggleDeafen = null,
+  onLeaveCall = null,
+  voiceMembers = [],
+  presences = {},
 }) => {
   const effectiveUserId = currentUserProfile?.id || currentUserId || null;
 
@@ -2606,6 +2620,96 @@ export const Sidebar = React.memo(({
           </div>
         </>
       )}
+
+      {/* 3.5 ACTIVE VOICE CONNECTION BAR (Persistent across all views & admin DM joins) */}
+      {isVoiceConnected && activeCallChannelId && (() => {
+        const activeCallInfo = resolveChannelCall(channelCalls, activeCallChannelId);
+        const callMembersList =
+          (Array.isArray(voiceMembers) && voiceMembers.length > 0 ? voiceMembers : null) ||
+          activeCallInfo?.members ||
+          [];
+        const sessionLabel = resolveVoiceSessionTitle(activeCallChannelId, {
+          users: combinedFriends,
+          presences,
+          groups: textChannels,
+          members: callMembersList,
+          currentUserId: effectiveUserId,
+        });
+        const isDmCall = String(activeCallChannelId).startsWith('dm-');
+        const dmPair = isDmCall ? parseDmRoomPair(activeCallChannelId) : null;
+        const selfLower = effectiveUserId ? String(effectiveUserId).toLowerCase() : '';
+        const isOwnDmCall = Boolean(
+          dmPair && selfLower && (dmPair[0].toLowerCase() === selfLower || dmPair[1].toLowerCase() === selfLower)
+        );
+        const handleOpenCallRoom = () => {
+          if (isDmCall) {
+            if (isOwnDmCall && dmPair) {
+              const partnerId = dmPair[0].toLowerCase() === selfLower ? dmPair[1] : dmPair[0];
+              onSelectDm?.(partnerId);
+            } else {
+              onOpenSettings?.('system_monitor');
+            }
+          } else {
+            onSelectChannel?.(activeCallChannelId);
+          }
+        };
+
+        return (
+          <div className="px-3 py-2.5 bg-[#0c0d11] border-t border-emerald-500/20 flex items-center justify-between gap-2 flex-shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenCallRoom}
+              className="min-w-0 flex-1 text-left group cursor-pointer"
+              title="Aktif sesli sohbete git"
+            >
+              <div className="flex items-center space-x-1.5">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse flex-shrink-0" />
+                <span className="text-[11px] font-bold text-emerald-400 truncate">
+                  Ses Bağlantısı Kuruldu
+                </span>
+              </div>
+              <div className="text-[11px] text-gray-300 group-hover:text-white truncate transition mt-0.5">
+                {sessionLabel} · {Math.max(callMembersList.length, 1)} kişi
+              </div>
+            </button>
+
+            <div className="flex items-center space-x-1 flex-shrink-0">
+              <button
+                type="button"
+                onClick={() => onToggleMute?.()}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                  isMuted
+                    ? 'bg-rose-500/20 text-rose-400 hover:bg-rose-500/30'
+                    : 'bg-white/5 text-gray-300 hover:text-white hover:bg-white/10'
+                }`}
+                title={isMuted ? 'Mikrofonu Aç' : 'Mikrofonu Kapat'}
+              >
+                {isMuted ? <MicOff size={14} /> : <Mic size={14} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleDeafen?.()}
+                className={`w-7 h-7 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                  isDeafened
+                    ? 'bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+                    : 'bg-white/5 text-gray-300 hover:text-white hover:bg-white/10'
+                }`}
+                title={isDeafened ? 'Sağırlaştırmayı Kapat' : 'Sağırlaştır'}
+              >
+                <Headphones size={14} />
+              </button>
+              <button
+                type="button"
+                onClick={() => onLeaveCall?.()}
+                className="w-7 h-7 rounded-lg bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white flex items-center justify-center transition cursor-pointer"
+                title="Sesli Sohbetten Ayrıl"
+              >
+                <LogOut size={14} />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 4. BOTTOM PROFILE & ACTIONS BAR */}
       {(() => {
