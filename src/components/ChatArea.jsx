@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import { useDropzone } from 'react-dropzone';
 import {
   Send,
@@ -1137,6 +1137,10 @@ export const ChatArea = React.memo(({
   const typingTimeoutRef = useRef(null);
   const lastTypingSentRef = useRef(0);
   const isNearBottomRef = useRef(true);
+  const channelOpenedAtRef = useRef(0);
+  const userScrolledUpRef = useRef(false);
+  const isProgrammaticScrollRef = useRef(false);
+  const prevRenderedChannelRef = useRef(null);
 
   // Close emoji picker and message options menu on outside click or Escape
   useEffect(() => {
@@ -1180,66 +1184,112 @@ export const ChatArea = React.memo(({
     setActiveMsgMenuId(null);
   }
 
-  // Smooth scroll to bottom
-  const scrollToBottom = useCallback((behavior = 'smooth') => {
-    messagesEndRef.current?.scrollIntoView({ behavior });
-    setShowScrollBottom(false);
+  // Instant jump to bottom (used on channel open, DB hydration, and media layout expansion)
+  const scrollToBottomInstant = useCallback(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    isProgrammaticScrollRef.current = true;
+    el.scrollTop = el.scrollHeight;
     isNearBottomRef.current = true;
+    setShowScrollBottom(false);
+    requestAnimationFrame(() => {
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
+      }
+      isProgrammaticScrollRef.current = false;
+    });
   }, []);
+
+  // Scroll to bottom (smooth for user clicks / live messages, instant when requested)
+  const scrollToBottom = useCallback((behavior = 'smooth') => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    if (behavior === 'auto' || behavior === 'instant') {
+      scrollToBottomInstant();
+      return;
+    }
+    userScrolledUpRef.current = false;
+    isNearBottomRef.current = true;
+    setShowScrollBottom(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, [scrollToBottomInstant]);
 
   // Monitor scroll position
   const handleScroll = () => {
-    if (!scrollContainerRef.current) return;
-    const { scrollTop, scrollHeight, clientHeight } = scrollContainerRef.current;
+    const el = scrollContainerRef.current;
+    if (!el || isProgrammaticScrollRef.current) return;
+    const { scrollTop, scrollHeight, clientHeight } = el;
     const distanceToBottom = scrollHeight - scrollTop - clientHeight;
 
     // Near bottom if within 120px
     const nearBottom = distanceToBottom < 120;
     isNearBottomRef.current = nearBottom;
-    setShowScrollBottom(!nearBottom);
+    userScrolledUpRef.current = !nearBottom;
+    setShowScrollBottom(scrollHeight > clientHeight + 2 && !nearBottom);
   };
 
-  // Auto-scroll on new messages if already near bottom
-  useEffect(() => {
-    if (isNearBottomRef.current) {
-      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  // Always jump straight to the latest message when opening or switching a chat
+  useLayoutEffect(() => {
+    if (!activeChannel || chatInnerView !== 'messages') return;
+    if (prevRenderedChannelRef.current !== activeChannel) {
+      prevRenderedChannelRef.current = activeChannel;
+      channelOpenedAtRef.current = Date.now();
+      userScrolledUpRef.current = false;
+      isNearBottomRef.current = true;
+      setShowScrollBottom(false);
     }
-  }, [messages]);
+    scrollToBottomInstant();
+  }, [activeChannel, chatInnerView, scrollToBottomInstant]);
 
-  // Check if messages overflow the container to show/hide scrollbar
-  const [hasScrollableMessages, setHasScrollableMessages] = useState(false);
+  // Keep pinned to bottom when DB messages hydrate, new messages arrive, or search resets
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || chatInnerView !== 'messages') return;
 
+    const inInitialHydrationWindow =
+      Date.now() - channelOpenedAtRef.current < 1500 && !userScrolledUpRef.current;
+
+    if (inInitialHydrationWindow || isNearBottomRef.current) {
+      scrollToBottomInstant();
+    }
+  }, [filteredMessages, chatInnerView, scrollToBottomInstant]);
+
+  // Keep pinned to bottom if images/GIFs/videos or panel resize expand message height
   useEffect(() => {
     const el = scrollContainerRef.current;
-    if (!el) return;
+    if (!el || chatInnerView !== 'messages') return;
 
-    const checkScrollable = () => {
-      if (!scrollContainerRef.current) return;
-      const { scrollHeight, clientHeight } = scrollContainerRef.current;
-      const canScroll = scrollHeight > clientHeight + 2;
-      setHasScrollableMessages(canScroll);
-      if (!canScroll) {
-        setShowScrollBottom(false);
+    const keepPinnedIfAtBottom = () => {
+      if (!scrollContainerRef.current || userScrolledUpRef.current) return;
+      const inWindow = Date.now() - channelOpenedAtRef.current < 2500;
+      if (inWindow || isNearBottomRef.current) {
+        scrollToBottomInstant();
       }
     };
 
-    checkScrollable();
+    const handleMediaLoad = () => {
+      keepPinnedIfAtBottom();
+    };
+    el.addEventListener('load', handleMediaLoad, true);
+    el.addEventListener('loadedmetadata', handleMediaLoad, true);
 
     let resizeObserver = null;
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver(() => {
-        checkScrollable();
+        keepPinnedIfAtBottom();
       });
       resizeObserver.observe(el);
     }
 
-    const timer = setTimeout(checkScrollable, 60);
+    const timer = setTimeout(keepPinnedIfAtBottom, 80);
 
     return () => {
       clearTimeout(timer);
+      el.removeEventListener('load', handleMediaLoad, true);
+      el.removeEventListener('loadedmetadata', handleMediaLoad, true);
       if (resizeObserver) resizeObserver.disconnect();
     };
-  }, [filteredMessages, activeChannel, isDmMode, activeDmFriend, isRightPanelCompact]);
+  }, [activeChannel, chatInnerView, isDmMode, activeDmFriend, isRightPanelCompact, scrollToBottomInstant]);
 
   // Window-level Drag & Drop detection for smooth Windows desktop UX without flicker
   const [isWindowDragging, setIsWindowDragging] = useState(false);
@@ -2616,9 +2666,12 @@ export const ChatArea = React.memo(({
             <div
               ref={scrollContainerRef}
               onScroll={handleScroll}
-              className={`flex-1 px-2 md:px-4 py-3 space-y-0.5 select-text scroll-smooth ${
+              onWheel={(e) => {
+                if (e.deltaY < 0) userScrolledUpRef.current = true;
+              }}
+              className={`flex-1 px-2 md:px-4 py-3 space-y-0.5 select-text overflow-y-auto ${
                 isFullChatScreenShare ? 'hidden' : ''
-              } ${hasScrollableMessages ? 'overflow-y-auto' : 'overflow-y-hidden'} ${
+              } ${
                 filteredMessages.length === 0 ? 'flex flex-col' : ''
               }`}
             >
