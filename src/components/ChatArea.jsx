@@ -60,6 +60,7 @@ import {
 } from 'lucide-react';
 import GifPicker, { GifIcon } from './GifPicker';
 import { FreezeGifImage } from './FreezeGifImage';
+import ZoomableLightboxMedia from './ZoomableLightboxMedia';
 const EmojiPicker = lazy(() => import('emoji-picker-react'));
 import { useSettings } from '../context/useSettings';
 import { formatShortcutLabel } from '../services/shortcutService';
@@ -4641,19 +4642,23 @@ export const ChatArea = React.memo(({
             </button>
 
             {/* Centered Image, Video or Fallback Avatar */}
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="flex items-center justify-center"
-            >
-              {activeMediaModal.url ? (
-                activeMediaModal.isVideo || activeMediaModal.url?.match(/\.(mp4|webm|mov|ogg)($|\?)/i) ? (
-                  <video
-                    src={activeMediaModal.url}
-                    controls
-                    autoPlay
-                    className="max-h-[80vh] max-w-[90vw] rounded-2xl shadow-2xl object-contain border border-white/10"
-                  />
-                ) : (
+            {activeMediaModal.url && (activeMediaModal.isVideo || activeMediaModal.url?.match(/\.(mp4|webm|mov|ogg)($|\?)/i)) ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex items-center justify-center"
+              >
+                <video
+                  src={activeMediaModal.url}
+                  controls
+                  autoPlay
+                  className="max-h-[80vh] max-w-[90vw] rounded-2xl shadow-2xl object-contain border border-white/10"
+                />
+              </div>
+            ) : (
+              <ZoomableLightboxMedia
+                key={activeMediaModal.url || activeMediaModal.fallbackUser?.id || activeMediaModal.name}
+              >
+                {activeMediaModal.url ? (
                   <FreezeGifImage
                     src={activeMediaModal.url}
                     alt={activeMediaModal.name}
@@ -4664,17 +4669,17 @@ export const ChatArea = React.memo(({
                         : "max-h-[80vh] max-w-[90vw] rounded-2xl shadow-2xl object-contain border border-white/10"
                     }
                   />
-                )
-              ) : activeMediaModal.fallbackUser ? (
-                <div className="w-72 h-72 sm:w-80 sm:h-80 md:w-96 md:h-96 max-w-[85vw] max-h-[85vh] aspect-square bg-[#141418] border border-white/15 flex items-center justify-center shadow-2xl text-white font-bold select-none p-4 rounded-none">
-                  <UserAvatar user={activeMediaModal.fallbackUser} size="full" showStatus={false} className="!w-full !h-full !text-7xl !rounded-none" />
-                </div>
-              ) : (
-                <div className="w-72 h-72 sm:w-80 sm:h-80 md:w-96 md:h-96 max-w-[85vw] max-h-[85vh] aspect-square bg-gradient-to-br from-indigo-500/20 to-purple-600/30 border border-white/15 flex items-center justify-center text-indigo-300 shadow-2xl rounded-none">
-                  <Users size={80} />
-                </div>
-              )}
-            </div>
+                ) : activeMediaModal.fallbackUser ? (
+                  <div className="w-72 h-72 sm:w-80 sm:h-80 md:w-96 md:h-96 max-w-[85vw] max-h-[85vh] aspect-square bg-[#141418] border border-white/15 flex items-center justify-center shadow-2xl text-white font-bold select-none p-4 rounded-none">
+                    <UserAvatar user={activeMediaModal.fallbackUser} size="full" showStatus={false} className="!w-full !h-full !text-7xl !rounded-none" />
+                  </div>
+                ) : (
+                  <div className="w-72 h-72 sm:w-80 sm:h-80 md:w-96 md:h-96 max-w-[85vw] max-h-[85vh] aspect-square bg-gradient-to-br from-indigo-500/20 to-purple-600/30 border border-white/15 flex items-center justify-center text-indigo-300 shadow-2xl rounded-none">
+                    <Users size={80} />
+                  </div>
+                )}
+              </ZoomableLightboxMedia>
+            )}
           </div>
         );
       })()}
