@@ -2269,6 +2269,40 @@ function StanduppApp() {
     }
   }, [activeCallChannelId, currentUserId, disconnectVoice, navigate]);
 
+  const handleLeaveChannel = useCallback(async (channelId) => {
+    if (!channelId || !currentUserId) return;
+    try {
+      const cleanId = String(channelId).replace(/^text-/, '');
+      const targetIds = [channelId, cleanId, `text-${cleanId}`];
+
+      await dbService.removeChannelMember(channelId, currentUserId);
+
+      setTextChannels((prev) => {
+        const next = prev.filter((c) => c && !targetIds.includes(c.id));
+        const cacheKey = getUserChannelsCacheKey(currentUserId);
+        if (cacheKey) {
+          try {
+            localStorage.setItem(cacheKey, JSON.stringify(next));
+          } catch { }
+        }
+        return next;
+      });
+
+      try {
+        targetIds.forEach((id) => localStorage.removeItem(`voys_channel_members_${id}`));
+      } catch { }
+
+      if (activeCallChannelId && targetIds.includes(activeCallChannelId)) {
+        handleLeaveCall();
+      }
+
+      navigate('/', { replace: true });
+    } catch (err) {
+      console.error('Leave channel error:', err);
+      throw err;
+    }
+  }, [activeCallChannelId, currentUserId, handleLeaveCall, navigate]);
+
   const handleSelectChannel = (channelId) => {
     if (!channelId) {
       navigate('/');
@@ -2445,6 +2479,7 @@ function StanduppApp() {
             channelData={matchedChannel}
             onUpdateChannel={handleUpdateChannel}
             onDeleteChannel={handleDeleteChannel}
+            onLeaveChannel={handleLeaveChannel}
             channelExists={channelExists}
             onOpenCreateChannel={() => setModalOpen(true)}
             onOpenAddMember={() => setIsAddFriendModalOpen(true)}

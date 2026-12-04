@@ -343,6 +343,7 @@ export const ChatArea = React.memo(({
   channelData = null,
   onUpdateChannel = null,
   onDeleteChannel = null,
+  onLeaveChannel = null,
   channelExists = true,
   onOpenCreateChannel = null,
   onOpenAddMember = null,
@@ -596,6 +597,8 @@ export const ChatArea = React.memo(({
   const [isDeletingChat, setIsDeletingChat] = useState(false);
   const [isConfirmDeleteGroupOpen, setIsConfirmDeleteGroupOpen] = useState(false);
   const [isDeletingGroup, setIsDeletingGroup] = useState(false);
+  const [isConfirmLeaveGroupOpen, setIsConfirmLeaveGroupOpen] = useState(false);
+  const [isLeavingGroup, setIsLeavingGroup] = useState(false);
   const optionsMenuRef = useRef(null);
 
   // In-chat search state
@@ -726,6 +729,29 @@ export const ChatArea = React.memo(({
     } finally {
       setIsDeletingGroup(false);
       setIsConfirmDeleteGroupOpen(false);
+    }
+  };
+
+  const handleLeaveGroup = async () => {
+    const targetChannelId = channelData?.id || activeChannel;
+    if (!targetChannelId || isDmMode || !currentUser?.id || currentUser.id === 'you') return;
+    try {
+      setIsLeavingGroup(true);
+      setIsConfirmLeaveGroupOpen(false);
+      if (onLeaveChannel) {
+        await onLeaveChannel(targetChannelId);
+      } else {
+        await dbService.removeChannelMember(targetChannelId, currentUser.id);
+        if (onBackToChannels) onBackToChannels();
+      }
+      setChatInnerView('messages');
+      toast.success('Gruptan ayrıldınız');
+    } catch (err) {
+      console.error('Gruptan ayrılma hatası:', err);
+      toast.error('Gruptan ayrılınamadı', { description: err?.message });
+    } finally {
+      setIsLeavingGroup(false);
+      setIsConfirmLeaveGroupOpen(false);
     }
   };
 
@@ -2512,31 +2538,55 @@ export const ChatArea = React.memo(({
                       </div>
                     )}
                   </div>
-                  {/* Bölüm 3: Grup Yönetimi (Grubu Sil) */}
-                  {isCurrentUserGroupAdmin && activeChannel && activeChannel !== 'home' && !channelData?.is_home && (
-                    <div className="space-y-3 pt-2">
-                      <label className="text-xs font-bold text-rose-400/90 uppercase tracking-wider block">
-                        GRUP YÖNETİMİ
-                      </label>
-                      <div className="p-4 bg-rose-500/[0.04] border border-rose-500/20 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="space-y-0.5">
-                          <div className="text-xs font-semibold text-white">Grubu Kalıcı Olarak Sil</div>
-                          <p className="text-[11px] text-gray-400">
-                            Tüm grup mesajları, medya bağlantıları ve üyelikler kaldırılır.
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setIsConfirmDeleteGroupOpen(true)}
-                          className="inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600 border border-rose-500/40 text-xs font-semibold text-rose-200 hover:text-white transition cursor-pointer flex-shrink-0"
-                        >
-                          <Trash2 size={13} />
-                          <span>Grubu Sil</span>
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
+
+                {/* Bölüm 3: Grup Yönetimi (Grubu Sil) */}
+                {isCurrentUserGroupAdmin && activeChannel && activeChannel !== 'home' && !channelData?.is_home && (
+                  <div className="space-y-3 pt-2">
+                    <label className="text-xs font-bold text-rose-400/90 uppercase tracking-wider block">
+                      GRUP YÖNETİMİ
+                    </label>
+                    <div className="p-4 bg-rose-500/[0.04] border border-rose-500/20 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-semibold text-white">Grubu Kalıcı Olarak Sil</div>
+                        <p className="text-[11px] text-gray-400">
+                          Tüm grup mesajları, medya bağlantıları ve üyelikler kaldırılır.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setIsConfirmDeleteGroupOpen(true)}
+                        className="inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 rounded-lg bg-rose-600/20 hover:bg-rose-600 border border-rose-500/40 text-xs font-semibold text-rose-200 hover:text-white transition cursor-pointer flex-shrink-0"
+                      >
+                        <Trash2 size={13} />
+                        <span>Grubu Sil</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Bölüm 4: Gruptan Ayrıl (Tüm Katılımcılar) */}
+                {activeChannel && activeChannel !== 'home' && !channelData?.is_home && currentUser?.id && currentUser.id !== 'you' && (
+                  <div className="pt-2">
+                    <div className="p-4 bg-[#111214] border border-white/10 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-semibold text-white">Gruptan Ayrıl</div>
+                        <p className="text-[11px] text-gray-400">
+                          Bu gruptan çıkarsanız sohbet listesinden kaldırılır.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isLeavingGroup}
+                        onClick={() => setIsConfirmLeaveGroupOpen(true)}
+                        className="inline-flex items-center justify-center space-x-1.5 px-3.5 py-2 rounded-lg bg-rose-600/15 hover:bg-rose-600 border border-rose-500/35 text-xs font-semibold text-rose-300 hover:text-white transition cursor-pointer flex-shrink-0 disabled:opacity-50"
+                      >
+                        <LogOut size={13} />
+                        <span>Gruptan Ayrıl</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </>
             );
           })()}
@@ -4732,6 +4782,54 @@ export const ChatArea = React.memo(({
                   </>
                 ) : (
                   <span>Grubu Sil</span>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. Gruptan Ayrıl Onay Modalı */}
+      {isConfirmLeaveGroupOpen && (
+        <div 
+          onClick={() => { if (!isLeavingGroup) setIsConfirmLeaveGroupOpen(false); }}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 select-none animate-fade-in"
+        >
+          <div 
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-[#121216] border border-white/10 rounded-2xl p-5 shadow-2xl space-y-4"
+          >
+            <div className="text-center space-y-1.5">
+              <h3 className="text-sm font-bold text-white">Gruptan Ayrıl</h3>
+              <p className="text-xs text-gray-400 leading-relaxed">
+                <span className="font-semibold text-white">"{channelData?.name || 'Grup'}"</span> grubundan ayrılmak istediğinize emin misiniz?
+                <br />
+                Tekrar davet edilene kadar bu grubu göremezsiniz.
+              </p>
+            </div>
+
+            <div className="flex items-center space-x-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isLeavingGroup}
+                onClick={() => setIsConfirmLeaveGroupOpen(false)}
+                className="flex-1 py-2 text-xs font-medium text-gray-300 hover:text-white bg-white/5 hover:bg-white/10 rounded-xl transition border border-white/5 cursor-pointer disabled:opacity-50"
+              >
+                Vazgeç
+              </button>
+              <button
+                type="button"
+                disabled={isLeavingGroup}
+                onClick={handleLeaveGroup}
+                className="flex-1 py-2 text-xs font-semibold text-white bg-rose-600 hover:bg-rose-500 rounded-xl transition flex items-center justify-center space-x-1.5 cursor-pointer disabled:opacity-50"
+              >
+                {isLeavingGroup ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>Ayrılıyor...</span>
+                  </>
+                ) : (
+                  <span>Gruptan Ayrıl</span>
                 )}
               </button>
             </div>
