@@ -9,7 +9,8 @@ Voys, gerçek zamanlı sesli sohbet + mesajlaşma platformudur (Discord benzeri:
 - Bu yüzden **web tarafındaki her değişiklik, Vercel'e deploy edildiği an tüm kullanıcılara gider**; kullanıcılar uygulamada F5 yaparak yeni sürümü alır. Masaüstü kurulumunu yeniden dağıtmak gerekmez.
 - Deploy: `main` dalına push → Vercel (proje: `voys`, bkz. `.vercel/project.json`). `main`'e push etmek = canlıya çıkmak demektir. Kullanıcı açıkça istemeden commit/push yapma.
 - Rust/Tauri tarafındaki (`src-tauri/`) değişiklikler ise F5 ile gelmez; yeni installer (`npm run tauri:build`) gerektirir.
-- Supabase şema değişiklikleri (`supabase/schema.sql`) ve Edge Function'lar (`supabase/functions/`) canlı veritabanını etkiler; elle uygulanır, geriye uyumlu tut.
+- Supabase şema değişiklikleri ve Edge Function'lar (`supabase/functions/`) canlı veritabanını etkiler; elle (Dashboard → SQL Editor) uygulanır, geriye uyumlu tut.
+- `supabase/schema.sql` canlı veritabanıyla **birebir değil** (canlıda ek politikalar/RPC'ler vardı: `mark_channel_read`, `get_unread_channel_counts`, `get_unread_dm_counts`). Yeni DB değişikliklerini `supabase/migrations/YYYYMMDD_ad.sql` olarak, tek transaction ve tekrar çalıştırılabilir şekilde yaz. RLS politikalarının güncel kaynağı `supabase/migrations/20261206_harden_rls.sql`.
 
 ## Teknoloji
 

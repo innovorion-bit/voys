@@ -1,4 +1,3 @@
-import { io } from 'socket.io-client';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 
 class RealtimeChatService {
@@ -51,64 +50,77 @@ class RealtimeChatService {
     this.setupBroadcastChannel(initialRoom);
     this.setupPresenceBroadcastChannel();
 
-    if (!this.socket && typeof window !== 'undefined') {
-      try {
-        const socketUrl = window.location.origin;
-        this.socket = io(socketUrl, {
-          transports: ['websocket', 'polling'],
-          reconnectionAttempts: 5,
-          timeout: 5000,
+    // The Socket.IO server only exists inside the Vite dev server (vite.config.js).
+    // Production (Vercel) has no socket endpoint, so only load the client in dev.
+    if (import.meta.env.DEV && !this.socket && !this.socketLoading && typeof window !== 'undefined') {
+      this.socketLoading = true;
+      import('socket.io-client')
+        .then(({ io }) => this.connectDevSocket(io))
+        .catch((err) => console.warn('Socket.IO load error:', err))
+        .finally(() => {
+          this.socketLoading = false;
         });
+    }
+  }
 
-        this.socket.on('connect', () => {
-          this.emitLocal('connected', true);
-          this.socket.emit('join_room', this.room);
-          this.socket.emit('get_presences');
-        });
+  connectDevSocket(io) {
+    if (this.socket) return;
+    try {
+      const socketUrl = window.location.origin;
+      this.socket = io(socketUrl, {
+        transports: ['websocket', 'polling'],
+        reconnectionAttempts: 5,
+        timeout: 5000,
+      });
 
-        this.socket.on('receive_message', (msg) => {
-          if (msg.room === this.room) {
-            this.emitLocal('message', msg);
-          }
-        });
+      this.socket.on('connect', () => {
+        this.emitLocal('connected', true);
+        this.socket.emit('join_room', this.room);
+        this.socket.emit('get_presences');
+      });
 
-        this.socket.on('receive_reaction', (data) => {
-          if (data.room === this.room) {
-            this.emitLocal('reaction', data);
-          }
-        });
+      this.socket.on('receive_message', (msg) => {
+        if (msg.room === this.room) {
+          this.emitLocal('message', msg);
+        }
+      });
 
-        this.socket.on('user_typing', (data) => {
-          if (data.room === this.room) {
-            this.emitLocal('typing', data);
-          }
-        });
+      this.socket.on('receive_reaction', (data) => {
+        if (data.room === this.room) {
+          this.emitLocal('reaction', data);
+        }
+      });
 
-        // Realtime Presence listeners
-        this.socket.on('presence_updated', (data) => {
-          this.emitLocal('presence', data);
-        });
+      this.socket.on('user_typing', (data) => {
+        if (data.room === this.room) {
+          this.emitLocal('typing', data);
+        }
+      });
 
-        this.socket.on('presence_sync', (list) => {
-          this.emitLocal('all_presences', list);
-        });
+      // Realtime Presence listeners
+      this.socket.on('presence_updated', (data) => {
+        this.emitLocal('presence', data);
+      });
 
-        // Realtime In-Chat Voice Call Status listener
-        this.socket.on('call_status_updated', (data) => {
-          this.emitLocal('call_status', data);
-        });
+      this.socket.on('presence_sync', (list) => {
+        this.emitLocal('all_presences', list);
+      });
 
-        // Realtime message read receipt listener
-        this.socket.on('message_read', (data) => {
-          this.emitLocal('message_read', data);
-        });
+      // Realtime In-Chat Voice Call Status listener
+      this.socket.on('call_status_updated', (data) => {
+        this.emitLocal('call_status', data);
+      });
 
-        this.socket.on('disconnect', () => {
-          this.emitLocal('connected', false);
-        });
-      } catch (err) {
-        console.warn('Socket.IO initialization error:', err);
-      }
+      // Realtime message read receipt listener
+      this.socket.on('message_read', (data) => {
+        this.emitLocal('message_read', data);
+      });
+
+      this.socket.on('disconnect', () => {
+        this.emitLocal('connected', false);
+      });
+    } catch (err) {
+      console.warn('Socket.IO initialization error:', err);
     }
   }
 
