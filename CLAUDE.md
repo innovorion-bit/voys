@@ -7,7 +7,8 @@ Voys, gerçek zamanlı sesli sohbet + mesajlaşma platformudur (Discord benzeri:
 - Uygulama **aktif olarak canlıda kullanılıyor**.
 - Masaüstü uygulaması (Tauri) yerel dosya yüklemez: pencere doğrudan `https://voys-omega.vercel.app` adresini açar (`src-tauri/tauri.conf.json` → `app.windows[0].url`).
 - Bu yüzden **web tarafındaki her değişiklik, Vercel'e deploy edildiği an tüm kullanıcılara gider**; kullanıcılar uygulamada F5 yaparak yeni sürümü alır. Masaüstü kurulumunu yeniden dağıtmak gerekmez.
-- Deploy: `main` dalına push → Vercel (proje: `voys`, bkz. `.vercel/project.json`). `main`'e push etmek = canlıya çıkmak demektir. Kullanıcı açıkça istemeden commit/push yapma.
+- Deploy: Vercel **GitHub'a bağlı değil**; `git push` canlıya çıkarmaz. Canlıya çıkış bu makineden Vercel CLI ile yapılır: `npx vercel --prod` (hesap `innovorion-4429`, proje `voys`, bkz. `.vercel/project.json`; build Vercel'de yapılır, env değişkenleri orada tanımlı). Kullanıcı açıkça istemeden commit, push ya da deploy yapma. Deploy sonrası kontrol: `npx vercel ls voys`.
+- Canlı siteye curl ile sık istek atma: Vercel bot koruması IP'ye "Security Checkpoint" (403) gösterir. Doğrulamayı yerleşik tarayıcıyla yap.
 - Rust/Tauri tarafındaki (`src-tauri/`) değişiklikler ise F5 ile gelmez; yeni installer (`npm run tauri:build`) gerektirir.
 - Supabase şema değişiklikleri ve Edge Function'lar (`supabase/functions/`) canlı veritabanını etkiler; elle (Dashboard → SQL Editor) uygulanır, geriye uyumlu tut.
 - `supabase/schema.sql` canlı veritabanıyla **birebir değil** (canlıda ek politikalar/RPC'ler vardı: `mark_channel_read`, `get_unread_channel_counts`, `get_unread_dm_counts`). Yeni DB değişikliklerini `supabase/migrations/YYYYMMDD_ad.sql` olarak, tek transaction ve tekrar çalıştırılabilir şekilde yaz. RLS politikalarının güncel kaynağı `supabase/migrations/20261206_harden_rls.sql`.
