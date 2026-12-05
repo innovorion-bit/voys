@@ -1,16 +1,18 @@
-# React + Vite
+# Voys
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Gerçek zamanlı sesli sohbet ve mesajlaşma platformu — web (Vercel) + Windows masaüstü (Tauri).
 
-Currently, two official plugins are available:
+- Canlı: https://voys-omega.vercel.app
+- Stack: React 19, Vite, Tailwind, Supabase, PeerJS (WebRTC), Tauri 2
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Kurulum
 
-## React Compiler
+```
+npm install
+cp .env.example .env   # VITE_SUPABASE_URL ve VITE_SUPABASE_ANON_KEY doldur
+npm run dev
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Masaüstü: `npm run tauri:dev` / `npm run tauri:build`.
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Geliştirici notları ve canlı ortam kuralları için [CLAUDE.md](CLAUDE.md).

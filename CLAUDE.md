@@ -1,0 +1,66 @@
+# Voys — Claude Code proje rehberi
+
+Voys, gerçek zamanlı sesli sohbet + mesajlaşma platformudur (Discord benzeri: DM, gruplar, sesli kanal, ekran paylaşımı, push-to-talk). Proje önce Antigravity ile geliştirildi; artık Claude Code ile sürdürülüyor. Arayüz metinleri ve kullanıcıyla iletişim **Türkçe**.
+
+## ⚠️ Canlı ortam — önce bunu oku
+
+- Uygulama **aktif olarak canlıda kullanılıyor**.
+- Masaüstü uygulaması (Tauri) yerel dosya yüklemez: pencere doğrudan `https://voys-omega.vercel.app` adresini açar (`src-tauri/tauri.conf.json` → `app.windows[0].url`).
+- Bu yüzden **web tarafındaki her değişiklik, Vercel'e deploy edildiği an tüm kullanıcılara gider**; kullanıcılar uygulamada F5 yaparak yeni sürümü alır. Masaüstü kurulumunu yeniden dağıtmak gerekmez.
+- Deploy: `main` dalına push → Vercel (proje: `voys`, bkz. `.vercel/project.json`). `main`'e push etmek = canlıya çıkmak demektir. Kullanıcı açıkça istemeden commit/push yapma.
+- Rust/Tauri tarafındaki (`src-tauri/`) değişiklikler ise F5 ile gelmez; yeni installer (`npm run tauri:build`) gerektirir.
+- Supabase şema değişiklikleri (`supabase/schema.sql`) ve Edge Function'lar (`supabase/functions/`) canlı veritabanını etkiler; elle uygulanır, geriye uyumlu tut.
+
+## Teknoloji
+
+- **Frontend:** React 19 + Vite 8 (rolldown) + Tailwind CSS 3, JavaScript/JSX (TypeScript yok), `react-router-dom` 7, `sonner` (toast), `lucide-react` (ikon).
+- **Backend:** Supabase (auth, Postgres, realtime, storage) — istemci `src/lib/supabase.js`. Env: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (`.env`, git'e girmez; Vercel'de de tanımlı).
+- **Ses/görüntü:** PeerJS (WebRTC) — `src/services/peerService.js`, `src/hooks/useVoiceWebRTC.js`; gürültü engelleme `@sapphi-red/web-noise-suppressor`.
+- **Masaüstü:** Tauri 2 (`src-tauri/`): global push-to-talk dinleyici (`ptt.rs`, Win32 `GetAsyncKeyState`), oyun algılama/rich presence (`activity.rs`), görev çubuğu rozeti, harici URL açma.
+- **Socket.IO:** sunucusu yalnızca Vite dev server içinde gömülü (`vite.config.js` → `socketServerPlugin`). Prod'da (Vercel) socket sunucusu yok; gerçek zamanlılık Supabase realtime + BroadcastChannel üzerinden yürür. Socket'e bağımlı yeni özellik ekleme.
+
+## Yapı
+
+```
+src/
+  App.jsx                ana uygulama + route'lar (büyük dosya, ~2.7k satır)
+  components/            ChatArea, Sidebar, SettingsModal, AdminMonitorTab, ScreenShare*, ...
+  context/               AuthContext, SettingsContext (+ *Def.js / use*.js ayrımı)
+  hooks/                 useRealtimeChat, useVoiceWebRTC
+  services/              chatService, peerService, shortcutService
+  lib/supabase.js        Supabase istemcisi + veri erişim yardımcıları, admin sabitleri
+  utils/                 saf mantık (DM izolasyonu, presence/üye hesapları, purge, linkify, ...)
+supabase/                schema.sql + edge functions (admin-delete-user, admin-telemetry, storage-cleanup)
+scripts/                 test_*.mjs (saf util testleri), dev-tauri.mjs
+src-tauri/               Tauri masaüstü kabuğu (Rust)
+public/                  statik dosyalar; Voys_1.0.0_x64-setup.exe indirme sayfasından sunulur
+```
+
+Admin: `ADMIN_USER_ID` / `ADMIN_EMAIL` sabitleri `src/lib/supabase.js` içinde; admin paneli `AdminMonitorTab.jsx`.
+
+## Komutlar
+
+```
+npm run dev          # Vite dev server (5173) + gömülü socket.io
+npm run build        # prod build → dist/
+npm run lint         # oxlint
+npm run tauri:dev    # masaüstü dev (mevcut 5173 sunucusuna bağlanır ya da başlatır)
+npm run tauri:build  # Windows installer
+node scripts/test_<ad>.mjs   # testler; test runner yok, her script tek başına çalışır
+```
+
+Hepsini çalıştırmak (bash):
+```
+for f in scripts/test_*.mjs; do node "$f" >/dev/null 2>&1 && echo "OK $f" || echo "FAIL $f"; done
+```
+
+Bilinen durum (2026-12-06 devralma): `test_voice_call_leave.mjs` ve `test_voice_presence.mjs` başarısız — presence/ghost-peer budama davranışı değişmiş, testler güncellenmemiş. Lint yalnızca uyarı veriyor.
+
+## Çalışma kuralları
+
+- Değişiklikten sonra en azından `npm run build` ve ilgili `scripts/test_*.mjs` çalıştır; canlıya giden kodda build kırık olmamalı.
+- Yeni saf mantığı `src/utils/` altına koy ve `scripts/` altında `test_*.mjs` ile test et (mevcut scriptlerdeki `test()` + `node:assert` kalıbı).
+- Commit mesajları Conventional Commits: `feat(scope): ...`, `fix(scope): ...`, `ui(...)`, `perf:`, `chore:`.
+- Supabase çağrılarını `withTimeout` ile sar (bkz. `src/lib/supabase.js`).
+- DM oda kimlikleri her zaman `getDmRoomId` / `utils/dmIsolation.js` ile üretilmeli (iki taraf aynı oda kimliğini görmeli).
+- `.env`, `*.exe` (public/ dışında), `dist/`, `.vercel/` git'e girmez.
