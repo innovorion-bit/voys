@@ -13,6 +13,7 @@ import {
   buildMicDspChain,
   createVoiceAudioContext,
 } from '../utils/noiseSuppressionPipeline';
+import { resolveIceServers } from '../utils/iceServers';
 
 export const SCREEN_SHARE_PRESETS = {
   performance: {
@@ -135,6 +136,9 @@ export class MeshVoiceService {
     this.remoteStreams = new Map(); // peerId -> MediaStream
     this.peerMetadata = new Map(); // peerId -> { userId, name, userName, avatar }
     this.failedCallAttempts = new Map(); // peerId -> consecutive failure count
+    this.callStartedAt = new Map(); // peerId -> ms timestamp the current call began (stuck-call detection)
+    this.failedCallAt = new Map(); // peerId -> ms timestamp of last call error
+    this.callEverConnected = new Set(); // peerIds whose current call reached 'connected' at least once
     this.broadcastChannel = null;
     this.supabaseVoiceChannel = null;
     this.roomName = 'sesli-sohbet-mesh-v1';
@@ -754,36 +758,13 @@ export class MeshVoiceService {
       console.warn('Microphone stream initial prompt deferred.');
     }
 
+    const iceServers = await resolveIceServers(import.meta.env);
+
     return new Promise((resolve, reject) => {
       const peerOptions = {
         debug: 0,
         config: {
-          iceServers: [
-            // High-speed Google STUN
-            { urls: 'stun:stun.l.google.com:19302' },
-            { urls: 'stun:stun1.l.google.com:19302' },
-            { urls: 'stun:stun2.l.google.com:19302' },
-            // Cloudflare STUN
-            { urls: 'stun:stun.cloudflare.com:3478' },
-            // OpenRelay Public STUN
-            { urls: 'stun:openrelay.metered.ca:80' },
-            // OpenRelay Global TURN (UDP + TCP ports 80/443 for Symmetric NAT / CGNAT / ISP Firewalls)
-            {
-              urls: 'turn:openrelay.metered.ca:80',
-              username: 'openrelayproject',
-              credential: 'openrelayproject',
-            },
-            {
-              urls: 'turn:openrelay.metered.ca:443',
-              username: 'openrelayproject',
-              credential: 'openrelayproject',
-            },
-            {
-              urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-              username: 'openrelayproject',
-              credential: 'openrelayproject',
-            },
-          ],
+          iceServers,
           iceCandidatePoolSize: 10,
         },
       };
@@ -1363,6 +1344,8 @@ export class MeshVoiceService {
   // Binds dual stream listeners (PeerJS event + native RTCPeerConnection ontrack) and ICE health watchers
   bindAudioCallEvents(call, peerId) {
     if (!call || !peerId) return;
+    this.callStartedAt.set(peerId, Date.now());
+    this.callEverConnected.delete(peerId);
 
     const attachStream = (remoteStream) => {
       if (this.activeCalls.get(peerId) !== call) return;
@@ -1391,6 +1374,9 @@ export class MeshVoiceService {
       // ICE state monitoring and recovery
       pc.addEventListener('iceconnectionstatechange', () => {
         const ice = pc.iceConnectionState;
+        if (ice === 'connected' || ice === 'completed') {
+          this.callEverConnected.add(peerId);
+        }
         if (ice === 'failed') {
           console.warn(`[WebRTC] ICE failed with ${peerId}, attempting ICE restart...`);
           try {
@@ -1414,6 +1400,9 @@ export class MeshVoiceService {
       // Connection state monitoring
       pc.addEventListener('connectionstatechange', () => {
         const state = pc.connectionState;
+        if (state === 'connected') {
+          this.callEverConnected.add(peerId);
+        }
         if (state === 'failed') {
           console.warn(`[WebRTC] Connection failed with ${peerId}. Reconnecting...`);
           this.activeCalls.delete(peerId);
@@ -1433,6 +1422,7 @@ export class MeshVoiceService {
       if (this.activeCalls.get(peerId) !== call) return;
       console.warn(`Call error with ${peerId}:`, err);
       this.failedCallAttempts.set(peerId, (this.failedCallAttempts.get(peerId) || 0) + 1);
+      this.failedCallAt.set(peerId, Date.now());
       this.removePeer(peerId);
     });
   }
@@ -2034,8 +2024,13 @@ export class MeshVoiceService {
         if (!remotePeerId || remotePeerId === this.myPeerId) return;
 
         // Skip peers that have repeatedly failed to connect (e.g. ghost presence entries)
+        // (retried after a cool-down so a legitimate peer behind a hard NAT is never abandoned for the whole session)
         if (this.failedCallAttempts.get(remotePeerId) >= 2) {
-          return;
+          if (Date.now() - (this.failedCallAt.get(remotePeerId) || 0) < 30000) {
+            return;
+          }
+          this.failedCallAttempts.delete(remotePeerId);
+          this.failedCallAt.delete(remotePeerId);
         }
 
         const existingCall = this.activeCalls.get(remotePeerId);
@@ -2046,8 +2041,23 @@ export class MeshVoiceService {
           const pcState = pc?.connectionState;
           const iceState = pc?.iceConnectionState;
 
-          if (pcState === 'connected' || pcState === 'connecting' || iceState === 'connected' || iceState === 'completed') {
+          const callAgeMs = Date.now() - (this.callStartedAt.get(remotePeerId) || Date.now());
+          const isEstablished = pcState === 'connected' || iceState === 'connected' || iceState === 'completed';
+          if (isEstablished) {
             isHealthy = true;
+          } else if (pcState === 'connecting' && (callAgeMs < 20000 || this.callEverConnected.has(remotePeerId))) {
+            // Still negotiating ICE: give it time (TURN relay allocation can be slow)
+            isHealthy = true;
+          } else if (pcState === 'connecting' || pcState === 'new') {
+            if (callAgeMs >= 20000 && !this.callEverConnected.has(remotePeerId)) {
+              // Stuck without ever connecting: tear down so the mesh re-dials with fresh ICE
+              console.warn(`[MeshWatchdog] Call with ${remotePeerId} stuck in '${pcState}' for ${Math.round(callAgeMs / 1000)}s, re-dialing`);
+              this.activeCalls.delete(remotePeerId);
+              this.remoteStreams.delete(remotePeerId);
+              this.callStartedAt.delete(remotePeerId);
+              try { existingCall.close(); } catch {}
+            }
+            isHealthy = false;
           } else if (pcState === 'failed' || iceState === 'failed' || pcState === 'closed') {
             console.warn(`[MeshWatchdog] Pruning dead call with ${remotePeerId}`);
             this.activeCalls.delete(remotePeerId);
@@ -2129,6 +2139,9 @@ export class MeshVoiceService {
     this.peerLatencies.clear();
     this.peerMetadata.clear();
     this.failedCallAttempts.clear();
+    this.failedCallAt.clear();
+    this.callStartedAt.clear();
+    this.callEverConnected.clear();
     this.emit('peersUpdated', []);
     this.emit('peerMetadataUpdated', {});
 
@@ -2154,6 +2167,9 @@ export class MeshVoiceService {
     this.peerLatencies.clear();
     this.peerMetadata.clear();
     this.failedCallAttempts.clear();
+    this.failedCallAt.clear();
+    this.callStartedAt.clear();
+    this.callEverConnected.clear();
 
     if (this.broadcastChannel) {
       this.broadcastChannel.postMessage({

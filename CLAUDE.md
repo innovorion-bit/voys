@@ -19,6 +19,7 @@ Voys, gerçek zamanlı sesli sohbet + mesajlaşma platformudur (Discord benzeri:
 - **Backend:** Supabase (auth, Postgres, realtime, storage) — istemci `src/lib/supabase.js`. Env: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (`.env`, git'e girmez; Vercel'de de tanımlı).
 - **Ses/görüntü:** PeerJS (WebRTC) — `src/services/peerService.js`, `src/hooks/useVoiceWebRTC.js`; gürültü engelleme `@sapphi-red/web-noise-suppressor`.
 - **Masaüstü:** Tauri 2 (`src-tauri/`): global push-to-talk dinleyici (`ptt.rs`, Win32 `GetAsyncKeyState`), oyun algılama/rich presence (`activity.rs`), görev çubuğu rozeti, harici URL açma.
+- **TURN (ses aktarıcı):** ICE sunucuları `src/utils/iceServers.js` ile çözülür. Koda gömülü herkese açık `openrelayproject` TURN'ü birçok ağdan erişilemiyor (2026-12-06'da relay adayı alınamadı) → ses bazı kişilere gidip bazılarına gitmiyordu. Çalışan TURN için Vercel env: `VITE_ICE_SERVERS_URL` (JSON dizi döndüren URL, örn. Metered) ya da `VITE_TURN_URLS` + `VITE_TURN_USERNAME` + `VITE_TURN_CREDENTIAL`. Env değişince yeniden deploy gerekir (build-time).
 - **Socket.IO:** sunucusu yalnızca Vite dev server içinde gömülü (`vite.config.js` → `socketServerPlugin`). Prod'da (Vercel) socket sunucusu yok; gerçek zamanlılık Supabase realtime + BroadcastChannel üzerinden yürür. Socket'e bağımlı yeni özellik ekleme.
 
 ## Yapı
