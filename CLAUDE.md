@@ -61,7 +61,7 @@ Hepsini çalıştırmak (bash):
 for f in scripts/test_*.mjs; do node "$f" >/dev/null 2>&1 && echo "OK $f" || echo "FAIL $f"; done
 ```
 
-Bilinen durum (2026-12-06 devralma): `test_voice_call_leave.mjs` ve `test_voice_presence.mjs` başarısız — presence/ghost-peer budama davranışı değişmiş, testler güncellenmemiş. Lint yalnızca uyarı veriyor.
+Bilinen durum (2026-12-07): tüm `scripts/test_*.mjs` geçiyor. Lint yalnızca uyarı veriyor.
 
 ## Çalışma kuralları
 
