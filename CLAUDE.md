@@ -13,6 +13,8 @@ Voys, gerçek zamanlı sesli sohbet + mesajlaşma platformudur (Discord benzeri:
 - Supabase şema değişiklikleri ve Edge Function'lar (`supabase/functions/`) canlı veritabanını etkiler; elle (Dashboard → SQL Editor) uygulanır, geriye uyumlu tut.
 - `supabase/schema.sql` canlı veritabanıyla **birebir değil** (canlıda ek politikalar/RPC'ler vardı: `mark_channel_read`, `get_unread_channel_counts`, `get_unread_dm_counts`). Yeni DB değişikliklerini `supabase/migrations/YYYYMMDD_ad.sql` olarak, tek transaction ve tekrar çalıştırılabilir şekilde yaz. RLS politikalarının güncel kaynağı `supabase/migrations/20261206_harden_rls.sql`; depolama politikaları ve okunmamış sayaç RPC'leri için `20261207_harden_storage_rpc.sql` (2026-12-07'de uygulandı).
 
+- **Özel gerçek zamanlı kanallar:** `supabase/migrations/20261208_private_realtime.sql` (2026-12-07'de uygulandı). Sesli oda ve ortak sinyal kanalları `private: true`; yeni bir broadcast/presence kanalı eklersen `realtime.messages` politikasına da ekle, yoksa bağlanamaz. Sesli oda anahtarı SQL (`voice_room_key`) ile istemci (`canonicalChannelId` + güvenli karakter) arasında aynı kalmalı. Yıkıcı sinyaller `src/utils/signalVerification.js` ile veritabanından doğrulanır; sinyali veritabanı işleminden **sonra** gönder. Supabase "Allow public access" ayarı açık kalmalı (tablo dinleyen kanallar açık).
+
 - **Süreli mesajlar:** `supabase/migrations/20261207_message_retention.sql` — süre `channels.message_ttl_hours` / `dm_retention` (0, 24, 168, 720 saat); `pg_cron` işi `voys-purge-expired-messages` (`20261207_message_retention_cron.sql`, deploy sonrası) 10 dakikada bir **kalıcı siler**. İstemci kuralı `src/utils/messageRetention.js`; SQL ile aynı kalmalı.
 
 ## Teknoloji
