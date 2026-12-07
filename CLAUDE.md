@@ -11,7 +11,9 @@ Voys, gerçek zamanlı sesli sohbet + mesajlaşma platformudur (Discord benzeri:
 - Canlı siteye curl ile sık istek atma: Vercel bot koruması IP'ye "Security Checkpoint" (403) gösterir. Doğrulamayı yerleşik tarayıcıyla yap.
 - Rust/Tauri tarafındaki (`src-tauri/`) değişiklikler ise F5 ile gelmez; yeni installer (`npm run tauri:build`) gerektirir.
 - Supabase şema değişiklikleri ve Edge Function'lar (`supabase/functions/`) canlı veritabanını etkiler; elle (Dashboard → SQL Editor) uygulanır, geriye uyumlu tut.
-- `supabase/schema.sql` canlı veritabanıyla **birebir değil** (canlıda ek politikalar/RPC'ler vardı: `mark_channel_read`, `get_unread_channel_counts`, `get_unread_dm_counts`). Yeni DB değişikliklerini `supabase/migrations/YYYYMMDD_ad.sql` olarak, tek transaction ve tekrar çalıştırılabilir şekilde yaz. RLS politikalarının güncel kaynağı `supabase/migrations/20261206_harden_rls.sql`.
+- `supabase/schema.sql` canlı veritabanıyla **birebir değil** (canlıda ek politikalar/RPC'ler vardı: `mark_channel_read`, `get_unread_channel_counts`, `get_unread_dm_counts`). Yeni DB değişikliklerini `supabase/migrations/YYYYMMDD_ad.sql` olarak, tek transaction ve tekrar çalıştırılabilir şekilde yaz. RLS politikalarının güncel kaynağı `supabase/migrations/20261206_harden_rls.sql`; depolama politikaları ve okunmamış sayaç RPC'leri için `20261207_harden_storage_rpc.sql` (2026-12-07'de uygulandı).
+
+- **Süreli mesajlar:** `supabase/migrations/20261207_message_retention.sql` — süre `channels.message_ttl_hours` / `dm_retention` (0, 24, 168, 720 saat); `pg_cron` işi `voys-purge-expired-messages` (`20261207_message_retention_cron.sql`, deploy sonrası) 10 dakikada bir **kalıcı siler**. İstemci kuralı `src/utils/messageRetention.js`; SQL ile aynı kalmalı.
 
 ## Teknoloji
 
@@ -52,9 +54,11 @@ npm run tauri:build  # Windows installer
 node scripts/test_<ad>.mjs   # testler; test runner yok, her script tek başına çalışır
 ```
 
-Hepsini çalıştırmak (bash):
+⚠️ `scripts/test_multiuser_simulation.mjs` **canlı veritabanına yazar** (test kullanıcısı kaydeder, admin hesabına arkadaşlık isteği yollar, tam temizlemez). Kullanıcı açıkça istemeden çalıştırma.
+
+Hepsini çalıştırmak (bash, canlıya yazan hariç):
 ```
-for f in scripts/test_*.mjs; do node "$f" >/dev/null 2>&1 && echo "OK $f" || echo "FAIL $f"; done
+for f in scripts/test_*.mjs; do case "$f" in *multiuser_simulation*) continue;; esac; node "$f" >/dev/null 2>&1 && echo "OK $f" || echo "FAIL $f"; done
 ```
 
 Bilinen durum (2026-12-06 devralma): `test_voice_call_leave.mjs` ve `test_voice_presence.mjs` başarısız — presence/ghost-peer budama davranışı değişmiş, testler güncellenmemiş. Lint yalnızca uyarı veriyor.
