@@ -961,11 +961,11 @@ export const useRealtimeChat = (
       return { ...prevMap, [channelId]: filtered };
     });
 
-    // 2. Broadcast via chatService (Supabase broadcast + BroadcastChannel + Socket)
-    chatService.sendDeleteMessage(messageId, channelId, isDmChannel);
-
-    // 3. Delete from Supabase & localDb
+    // 2. Delete from Supabase & localDb
     await dbService.deleteMessage(messageId, channelId, isDmChannel);
+
+    // 3. Broadcast after the delete: receivers verify the row is gone before applying
+    chatService.sendDeleteMessage(messageId, channelId, isDmChannel);
 
     return true;
   }, [channelId, isDmChannel]);

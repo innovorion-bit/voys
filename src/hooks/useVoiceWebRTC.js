@@ -661,6 +661,13 @@ export const useVoiceWebRTC = () => {
       }
     };
 
+    const handleSecureChannelError = () => {
+      toast.error('Sesli odaya güvenli bağlantı kurulamadı', {
+        id: 'voice-secure-channel',
+        description: 'Sayfayı yenileyip (F5) tekrar deneyin.',
+      });
+    };
+    peerService.on('secureChannelError', handleSecureChannelError);
     peerService.on('screenSharesUpdated', handleScreenSharesUpdated);
     peerService.on('activeScreenShareChanged', handleActiveScreenShareChanged);
     peerService.on('screenShareStarted', handleScreenShareStarted);
@@ -677,6 +684,7 @@ export const useVoiceWebRTC = () => {
       peerService.off('peerMetadataUpdated', handlePeerMetadataUpdated);
       peerService.off('localStreamChanged', handleLocalStreamChanged);
       peerService.off('peerSpeakingUpdate', handlePeerSpeakingUpdate);
+      peerService.off('secureChannelError', handleSecureChannelError);
       peerService.off('screenSharesUpdated', handleScreenSharesUpdated);
       peerService.off('activeScreenShareChanged', handleActiveScreenShareChanged);
       peerService.off('screenShareStarted', handleScreenShareStarted);

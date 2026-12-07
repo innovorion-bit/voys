@@ -1,5 +1,6 @@
 import Peer from 'peerjs';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { isPeerInPresence, waitUntil } from '../utils/voiceAccess';
 import {
   STORAGE_KEYS,
   DEFAULT_AI_NOISE_SUPPRESSION,
@@ -192,6 +193,7 @@ export class MeshVoiceService {
       screenShareStopped: [],
       latenciesUpdated: [],
       peerSpeakingUpdate: [],
+      secureChannelError: [],
     };
     this.lastBroadcastSpeaking = null;
   }
@@ -791,6 +793,12 @@ export class MeshVoiceService {
             return;
           }
 
+          if (!this.isPeerInRoom(incomingPeerId) && !(await this.waitForRoomPeer(incomingPeerId))) {
+            console.warn(`[peerService] Rejecting call from ${incomingPeerId}: not present in room`);
+            try { call.close(); } catch {}
+            return;
+          }
+
           if (call.metadata && (call.metadata.userName || call.metadata.name || call.metadata.userId)) {
             this.setPeerMetadata(incomingPeerId, call.metadata);
           }
@@ -906,9 +914,14 @@ export class MeshVoiceService {
         });
 
         // Handle incoming data connection (for cross-network mesh list sync)
-        this.peer.on('connection', (conn) => {
+        this.peer.on('connection', async (conn) => {
           const incomingRoom = conn.metadata?.room;
           if (incomingRoom && this.roomName && incomingRoom !== this.roomName) {
+            try { conn.close(); } catch {}
+            return;
+          }
+          // Listedeyse beklemeden bağlanılır; beklemek ilk veri mesajlarını kaçırabilir.
+          if (!this.isPeerInRoom(conn.peer) && !(await this.waitForRoomPeer(conn.peer))) {
             try { conn.close(); } catch {}
             return;
           }
@@ -1090,6 +1103,7 @@ export class MeshVoiceService {
 
         this.supabaseVoiceChannel = supabase.channel(channelName, {
           config: {
+            private: true,
             presence: { key: this.myPeerId },
           },
         });
@@ -1199,6 +1213,10 @@ export class MeshVoiceService {
             }
           })
           .subscribe(async (status) => {
+            if (status === 'CHANNEL_ERROR') {
+              // Açık kanala geri düşülmez; Realtime istemcisi katılmayı kendisi yeniden dener.
+              this.emit('secureChannelError');
+            }
             if (status === 'SUBSCRIBED' && this.supabaseVoiceChannel) {
               await this.supabaseVoiceChannel.track({
                 peerId: this.myPeerId,
@@ -1219,6 +1237,18 @@ export class MeshVoiceService {
         console.warn('Supabase voice channel init warning:', err);
       }
     }
+  }
+
+  // Arayan, özel oda kanalında görünüyor mu?
+  isPeerInRoom(peerId) {
+    if (!isSupabaseConfigured) return true;
+    return isPeerInPresence(this.supabaseVoiceChannel?.presenceState?.(), peerId, this.roomName);
+  }
+
+  async waitForRoomPeer(peerId) {
+    const room = this.roomName;
+    const found = await waitUntil(() => this.roomName !== room || this.isPeerInRoom(peerId));
+    return found && this.roomName === room;
   }
 
   // Handle data connection for mesh discovery & user metadata exchange
@@ -1288,7 +1318,7 @@ export class MeshVoiceService {
         });
       } else if (data?.type === 'MESH_SYNC' && Array.isArray(data.knownPeers)) {
         data.knownPeers.forEach((pId) => {
-          if (pId !== this.myPeerId && !this.activeCalls.has(pId)) {
+          if (pId !== this.myPeerId && !this.activeCalls.has(pId) && this.isPeerInRoom(pId)) {
             if (this.myPeerId > pId) {
               this.callPeer(pId);
             }

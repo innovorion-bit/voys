@@ -1,4 +1,25 @@
-import { supabase, isSupabaseConfigured } from '../lib/supabase';
+import { supabase, isSupabaseConfigured, withTimeout } from '../lib/supabase';
+import { createSignalVerifier } from '../utils/signalVerification';
+
+const queryRows = async (query) => {
+  const { data, error } = await withTimeout(query, 6000);
+  if (error) throw error;
+  return (data || []).length > 0;
+};
+
+const signalVerifier = createSignalVerifier({
+  db: {
+    hasSession: async () => Boolean((await withTimeout(supabase.auth.getSession(), 6000)).data?.session),
+    profileExists: (id) => queryRows(supabase.from('profiles').select('id').eq('id', id).limit(1)),
+    // Yükteki isDm alanına güvenilmez: iki tabloya da bakılır.
+    messageExists: async (id) => (await Promise.all(
+      ['channel_messages', 'direct_messages'].map((table) =>
+        queryRows(supabase.from(table).select('id').eq('id', id).limit(1)))
+    )).some(Boolean),
+    channelHasMessages: (ids) =>
+      queryRows(supabase.from('channel_messages').select('id').in('channel_id', ids).limit(1)),
+  },
+});
 
 class RealtimeChatService {
   constructor() {
@@ -7,6 +28,10 @@ class RealtimeChatService {
     this.presenceBroadcastChannel = null;
     this.supabaseCallChannel = null;
     this.supabasePresenceChannel = null;
+    this.supabaseAdminChannel = null;
+    this.authWatcher = null;
+    this.realtimeUserId = null;
+    this.realtimeSetup = Promise.resolve();
     this.currentPresencePayload = null;
     this.activeVoiceChannelId = null;
     this.room = 'home';
@@ -203,9 +228,51 @@ class RealtimeChatService {
       }
     }
 
+    this.watchAuth();
+    this.syncRealtimeChannels();
+  }
+
+  // Özel kanallara yalnızca oturumla girilebildiği için giriş/çıkışta yeniden kurulur.
+  watchAuth() {
+    if (!isSupabaseConfigured || this.authWatcher) return;
+    const { data } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
+        // Supabase çağrıları bu geri çağrının içinden yapılırsa kilitlenebilir.
+        setTimeout(() => this.syncRealtimeChannels(), 0);
+      }
+    });
+    this.authWatcher = data?.subscription || true;
+  }
+
+  // Kanalları oturumdaki kullanıcıyla eşitler; çağrılar sırayla işlenir.
+  syncRealtimeChannels() {
+    if (!isSupabaseConfigured) return this.realtimeSetup;
+    this.realtimeSetup = this.realtimeSetup.then(async () => {
+      const { data } = await supabase.auth.getSession();
+      const userId = data?.session?.user?.id || null;
+      if (userId !== this.realtimeUserId) {
+        await this.removeRealtimeChannels();
+        this.realtimeUserId = userId;
+      }
+      if (!userId) return;
+      await supabase.realtime.setAuth();
+      this.createRealtimeChannels();
+    }).catch((err) => console.warn('Realtime channel setup error:', err));
+    return this.realtimeSetup;
+  }
+
+  async removeRealtimeChannels() {
+    const channels = [this.supabasePresenceChannel, this.supabaseCallChannel, this.supabaseAdminChannel];
+    this.supabasePresenceChannel = null;
+    this.supabaseCallChannel = null;
+    this.supabaseAdminChannel = null;
+    await Promise.all(channels.filter(Boolean).map((channel) => supabase.removeChannel(channel).catch(() => {})));
+  }
+
+  createRealtimeChannels() {
     if (isSupabaseConfigured && !this.supabasePresenceChannel) {
       try {
-        this.supabasePresenceChannel = supabase.channel('standupp_global_presence_v2')
+        this.supabasePresenceChannel = supabase.channel('standupp_global_presence_v2', { config: { private: true } })
           .on('presence', { event: 'sync' }, () => {
             const state = this.supabasePresenceChannel.presenceState();
             const list = [];
@@ -270,7 +337,7 @@ class RealtimeChatService {
 
     if (isSupabaseConfigured && !this.supabaseCallChannel) {
       try {
-        this.supabaseCallChannel = supabase.channel('standupp_global_calls')
+        this.supabaseCallChannel = supabase.channel('standupp_global_calls', { config: { private: true } })
           .on('broadcast', { event: 'call_update' }, ({ payload }) => {
             if (payload) {
               this.emitLocal('call_status', payload);
@@ -302,10 +369,9 @@ class RealtimeChatService {
               });
             }
           })
-          .on('broadcast', { event: 'account_deleted' }, ({ payload }) => {
-            if (payload?.userId) {
-              this.emitLocal('account_deleted', payload);
-            }
+          .on('broadcast', { event: 'account_deleted' }, async ({ payload }) => {
+            const verified = await signalVerifier.accountDeleted(payload);
+            if (verified) this.emitLocal('account_deleted', verified);
           })
           .on('broadcast', { event: 'message_read' }, ({ payload }) => {
             if (payload) {
@@ -317,24 +383,17 @@ class RealtimeChatService {
               this.emitLocal('message_delivered', payload);
             }
           })
-          .on('broadcast', { event: 'delete_message' }, ({ payload }) => {
-            if (payload?.messageId) {
-              this.emitLocal('delete_message', payload);
-            }
+          .on('broadcast', { event: 'delete_message' }, async ({ payload }) => {
+            const verified = await signalVerifier.deleteMessage(payload);
+            if (verified) this.emitLocal('delete_message', verified);
           })
-          .on('broadcast', { event: 'clear_chat' }, ({ payload }) => {
-            if (payload) {
-              this.emitLocal('clear_chat', payload);
-            }
+          .on('broadcast', { event: 'clear_chat' }, async ({ payload }) => {
+            const verified = await signalVerifier.clearChat(payload);
+            if (verified) this.emitLocal('clear_chat', verified);
           })
           .on('broadcast', { event: 'typing' }, ({ payload }) => {
             if (payload) {
               this.emitLocal('typing', payload);
-            }
-          })
-          .on('broadcast', { event: 'admin_voice_control' }, ({ payload }) => {
-            if (payload) {
-              this.emitLocal('admin_voice_control', payload);
             }
           })
           .subscribe((status) => {
@@ -344,6 +403,21 @@ class RealtimeChatService {
           });
       } catch (err) {
         console.warn('Supabase call channel error:', err);
+      }
+    }
+
+    // Yönetici komutları ayrı kanaldadır: sunucu yalnızca uygulama admininin göndermesine izin verir.
+    if (isSupabaseConfigured && !this.supabaseAdminChannel) {
+      try {
+        this.supabaseAdminChannel = supabase.channel('voys_admin_control', { config: { private: true } })
+          .on('broadcast', { event: 'admin_voice_control' }, ({ payload }) => {
+            if (payload) {
+              this.emitLocal('admin_voice_control', payload);
+            }
+          })
+          .subscribe();
+      } catch (err) {
+        console.warn('Supabase admin channel error:', err);
       }
     }
   }
@@ -756,9 +830,9 @@ class RealtimeChatService {
       } catch {}
     }
 
-    if (isSupabaseConfigured && this.supabaseCallChannel) {
+    if (isSupabaseConfigured && this.supabaseAdminChannel) {
       try {
-        this.supabaseCallChannel.send({
+        this.supabaseAdminChannel.send({
           type: 'broadcast',
           event: 'admin_voice_control',
           payload,
@@ -943,12 +1017,8 @@ class RealtimeChatService {
       this.presenceBroadcastChannel.close();
       this.presenceBroadcastChannel = null;
     }
-    if (this.supabaseCallChannel) {
-      try {
-        supabase.removeChannel(this.supabaseCallChannel);
-      } catch {}
-      this.supabaseCallChannel = null;
-    }
+    this.realtimeUserId = null;
+    this.removeRealtimeChannels();
   }
 }
 
