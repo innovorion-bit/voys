@@ -994,3 +994,9 @@ html.voys-performance-mode.theme-light.glass-mode .voys-chat-header,
 html.voys-performance-mode.theme-light.glass-mode .voys-glass-right-panel {
   background-color: #f2f3f5 !important;
 }
+
+/* Tanıtım sayfasındaki süzülen ikonlar */
+@keyframes voys-float {
+  0%, 100% { transform: translateY(0) rotate(-3deg); }
+  50% { transform: translateY(-14px) rotate(3deg); }
+}
