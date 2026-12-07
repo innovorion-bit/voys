@@ -11,6 +11,7 @@ import {
   sanitizeDmMessagesMap,
 } from '../utils/dmIsolation';
 import { isProtectedAdminIdentity, purgeUserFromStorage } from '../utils/userPurge';
+import { DEFAULT_RETENTION_HOURS, filterExpiredMessages } from '../utils/messageRetention';
 
 // Retrieve environment variables from Vite
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || '';
@@ -23,6 +24,14 @@ export const isSupabaseConfigured = Boolean(
   !supabaseUrl.includes('your-project-id') &&
   !supabaseAnonKey.includes('your-anon-key-placeholder')
 );
+
+// dm_retention primary key: the two user ids in binary ("C" collation) order
+const getRetentionPair = (a, b) => {
+  const x = normalizeParticipantId(a);
+  const y = normalizeParticipantId(b);
+  if (!x || !y || x === 'you' || y === 'you' || x === y) return null;
+  return x < y ? [x, y] : [y, x];
+};
 
 // Canonical Symmetric DM Room ID Helper (Ensures both participants share the exact same room_id)
 export const getDmRoomId = (user1Id, user2Id) => getCanonicalDmRoomId(user1Id, user2Id);
@@ -431,6 +440,26 @@ class StanduppLocalEngine {
       });
     }
     return list;
+  }
+
+  // Drop expired messages from the offline message cache of one room
+  pruneExpiredMessages(roomId, opts) {
+    const raw = String(roomId || '');
+    const clean = raw.replace(/^text-/, '');
+    const pair = raw.startsWith('dm-') ? parseDmRoomPair(raw) : null;
+    const storeKey = pair ? 'standupp_db_dm_msgs' : 'standupp_db_channel_msgs';
+    const roomKeys = pair ? [getCanonicalDmRoomId(pair[0], pair[1])] : [raw, clean, `text-${clean}`];
+    const all = this.getItem(storeKey, {});
+    let changed = false;
+    roomKeys.forEach((key) => {
+      if (!Array.isArray(all[key])) return;
+      const next = filterExpiredMessages(all[key], opts);
+      if (next !== all[key]) {
+        all[key] = next;
+        changed = true;
+      }
+    });
+    if (changed) this.setItem(storeKey, all);
   }
 
   saveChannelMessages(channelId, messages) {
@@ -1458,6 +1487,97 @@ export const dbService = {
       }
     }
     return result || localResult;
+  },
+
+  // --- Süreli mesajlar (supabase/migrations/20261207_message_retention.sql) ---
+
+  pruneExpiredCache(roomId, opts) {
+    localDb.pruneExpiredMessages(roomId, opts);
+  },
+
+  // Epoch ms the feature was enabled, or null when the migration is not applied.
+  async fetchRetentionEnabledAt() {
+    if (!isSupabaseConfigured || !supabase) return null;
+    try {
+      const { data, error } = await withTimeout(
+        supabase.from('retention_meta').select('enabled_at').maybeSingle(),
+        8000,
+        'Süreli mesaj bilgisi alınamadı.'
+      );
+      if (error || !data?.enabled_at) return null;
+      return Date.parse(data.enabled_at) || null;
+    } catch {
+      return null;
+    }
+  },
+
+  async setChannelRetention(channelId, hours) {
+    if (!isSupabaseConfigured || !supabase) throw new Error('Supabase yapılandırılmamış.');
+    // .select() so an update silently filtered by RLS is reported as a failure
+    const { data, error } = await withTimeout(
+      supabase.from('channels').update({ message_ttl_hours: hours }).eq('id', channelId).select('id'),
+      10000,
+      'Süre ayarı kaydedilirken zaman aşımı oluştu.'
+    );
+    if (error) throw error;
+    if (!data || data.length === 0) throw new Error('Süre ayarını değiştirme yetkiniz yok.');
+  },
+
+  // No row means the default (24h); null means unknown, which hides nothing.
+  async fetchDmRetention(userId, partnerId) {
+    const pair = getRetentionPair(userId, partnerId);
+    if (!pair || !isSupabaseConfigured || !supabase) return null;
+    try {
+      const { data, error } = await withTimeout(
+        supabase.from('dm_retention').select('ttl_hours').eq('user_a', pair[0]).eq('user_b', pair[1]).maybeSingle(),
+        8000,
+        'Süre ayarı alınamadı.'
+      );
+      if (error) return null;
+      return data ? data.ttl_hours : DEFAULT_RETENTION_HOURS;
+    } catch {
+      return null;
+    }
+  },
+
+  async setDmRetention(userId, partnerId, hours) {
+    const pair = getRetentionPair(userId, partnerId);
+    if (!pair || !isSupabaseConfigured || !supabase) throw new Error('Süre ayarı kaydedilemedi.');
+    const { error } = await withTimeout(
+      supabase.from('dm_retention').upsert(
+        {
+          user_a: pair[0],
+          user_b: pair[1],
+          ttl_hours: hours,
+          updated_by: normalizeParticipantId(userId),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_a,user_b' }
+      ),
+      10000,
+      'Süre ayarı kaydedilirken zaman aşımı oluştu.'
+    );
+    if (error) throw error;
+  },
+
+  subscribeDmRetention(userId, partnerId, onChange) {
+    const pair = getRetentionPair(userId, partnerId);
+    if (!pair || !isSupabaseConfigured || !supabase) return () => {};
+    const channel = supabase
+      .channel(`dm_retention_${pair[0]}_${pair[1]}_${Date.now().toString(36)}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'dm_retention', filter: `user_a=eq.${pair[0]}` },
+        (payload) => {
+          if (payload?.new?.user_b === pair[1]) onChange(payload.new.ttl_hours);
+        }
+      )
+      .subscribe();
+    return () => {
+      try {
+        supabase.removeChannel(channel);
+      } catch {}
+    };
   },
 
   // Delete Channel (Permanently removes channel, members, and messages)

@@ -138,6 +138,7 @@ import {
   getUserColor,
   CLASSIC_PURPLE,
 } from '../utils/userDisplay';
+import { RetentionBanner, RetentionSelect } from './RetentionControl';
 import { MAX_VOLUME_PERCENT, getVolumeSliderFillStyle } from '../utils/remoteAudioGain';
 import { MessageTextWithLinks } from './MessageTextWithLinks';
 import { openExternalUrl, isTauriEnvironment } from '../utils/windowManager';
@@ -357,6 +358,7 @@ export const ChatArea = React.memo(({
   onMemberRemoved = null,
   isDmMode = false,
   activeDmFriend: rawActiveDmFriend = null,
+  retention = null,
   onBackToChannels,
   onOpenSettings = null,
   onClearChat = null,
@@ -2055,7 +2057,7 @@ export const ChatArea = React.memo(({
                   className="fixed inset-0 z-40 bg-transparent"
                   onClick={() => setIsOptionsMenuOpen(false)}
                 />
-                <div className="absolute right-0 top-full mt-2 w-48 bg-[#121216] border border-white/10 rounded-2xl shadow-xl p-1.5 z-50">
+                <div className="absolute right-0 top-full mt-2 w-64 bg-[#121216] border border-white/10 rounded-2xl shadow-xl p-1.5 z-50">
                   <button
                     type="button"
                     onClick={() => {
@@ -2076,6 +2078,17 @@ export const ChatArea = React.memo(({
                       </>
                     )}
                   </button>
+
+                  {retention?.supported && (
+                    <div className="px-3 py-2">
+                      <RetentionSelect
+                        key={activeChannel}
+                        ttlHours={retention.ttlHours}
+                        canEdit={isDmMode || isCurrentUserGroupAdmin}
+                        onChange={retention.setTtl}
+                      />
+                    </div>
+                  )}
 
                   {(isDmMode || isCurrentUserGroupAdmin) && (
                     <>
@@ -2101,6 +2114,10 @@ export const ChatArea = React.memo(({
         </div>
         )}
       </div>
+      )}
+
+      {chatInnerView === 'messages' && hasActiveChat && retention?.supported && (
+        <RetentionBanner ttlHours={retention.ttlHours} />
       )}
 
       {/* Main Content Area OR Inline User/Group Info */}
@@ -2540,6 +2557,17 @@ export const ChatArea = React.memo(({
                     )}
                   </div>
                 </div>
+
+                {retention?.supported && (
+                  <div className="p-4 bg-[#111214] border border-white/10 rounded-xl">
+                    <RetentionSelect
+                      key={activeChannel}
+                      ttlHours={retention.ttlHours}
+                      canEdit={isCurrentUserGroupAdmin}
+                      onChange={retention.setTtl}
+                    />
+                  </div>
+                )}
 
                 {/* Bölüm 3: Grup Yönetimi (Grubu Sil) */}
                 {isCurrentUserGroupAdmin && activeChannel && activeChannel !== 'home' && !channelData?.is_home && (

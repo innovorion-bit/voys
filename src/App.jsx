@@ -60,6 +60,8 @@ import {
 } from './utils/voiceCallState';
 import { normalizeUserId, removeCachedUserProfile } from './utils/userPurge';
 import { setupWindowCloseHandler, isTauriEnvironment, resizeToMainWindow, trackWindowSize } from './utils/windowManager';
+import { useMessageRetention } from './hooks/useMessageRetention';
+import { filterExpiredMessages } from './utils/messageRetention';
 
 const getUserChannelsCacheKey = (uid) => (uid ? `voys_user_channels_${uid}` : null);
 
@@ -1398,7 +1400,36 @@ function StanduppApp() {
     clearMessages,
     purgeUserMessages,
     deleteMessage,
+    pruneExpired,
   } = useRealtimeChat(activeChannel, activeUserProfile);
+
+  // Süreli mesajlar: hide expired messages right away; the database job deletes them for good
+  const retention = useMessageRetention({
+    isDm,
+    channelData: matchedChannel,
+    partnerId: activeDmUserId,
+    userId: activeUserProfile?.id,
+  });
+  const [retentionNow, setRetentionNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setRetentionNow(Date.now()), 60000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const visibleMessages = useMemo(
+    () => filterExpiredMessages(messages, {
+      ttlHours: retention.ttlHours,
+      enabledAtMs: retention.enabledAtMs,
+      nowMs: retentionNow,
+    }),
+    [messages, retention.ttlHours, retention.enabledAtMs, retentionNow]
+  );
+
+  useEffect(() => {
+    // A remembered (unconfirmed) value only hides; never drop messages on it
+    if (!retention.confirmed) return;
+    pruneExpired({ ttlHours: retention.ttlHours, enabledAtMs: retention.enabledAtMs, nowMs: retentionNow });
+  }, [pruneExpired, retention.confirmed, retention.ttlHours, retention.enabledAtMs, retentionNow]);
 
   // Automatically send read receipt when viewing a DM or mark group channel as read
   useEffect(() => {
@@ -2512,7 +2543,8 @@ function StanduppApp() {
             onStartCall={() => activeChannel && handleStartCall(activeChannel)}
             onLeaveCall={handleLeaveCall}
             onToggleDmCall={() => (isCurrentChannelCallConnected ? handleLeaveCall() : (activeChannel && handleStartCall(activeChannel)))}
-            messages={messages}
+            messages={visibleMessages}
+            retention={retention}
             onSendMessage={sendMessage}
             onToggleReaction={toggleReaction}
             onDeleteMessage={deleteMessage}

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { filterExpiredMessages } from '../utils/messageRetention';
 import { chatService } from '../services/chatService';
-import { dbService } from '../lib/supabase';
+import { dbService, getDmRoomId } from '../lib/supabase';
 const initialChatMessages = [];
 const initialDmMessages = {};
 import { pickDisplayName, getUserColor, CLASSIC_PURPLE } from '../utils/userDisplay';
@@ -301,6 +302,7 @@ export const useRealtimeChat = (
           hasCrown: incoming.hasCrown || incoming.has_crown || false,
           timestamp: incoming.timestamp || incoming.timestamp_text || formatTimestamp(),
           sentAt: incoming.sentAt || incoming.sent_at || Date.now(),
+          created_at: incoming.created_at,
           lines: lines.length > 0 ? lines : (incomingAttachments.length > 0 ? [] : ['']),
           attachments: incomingAttachments,
           parent_id: parentId,
@@ -925,6 +927,30 @@ export const useRealtimeChat = (
 
   const currentMessages = (channelId && messagesByChannel[channelId]) || [];
 
+  // Süreli mesajlar: remove expired entries of the open chat from state and both local caches
+  const pruneExpired = useCallback((opts) => {
+    if (!channelId || !opts?.ttlHours || !opts?.enabledAtMs) return;
+    // The offline cache keys DMs by the canonical two-user room id, not by the route's 'dm-<partner>'
+    const cacheRoomId = isDmChannel && validCurrentUserId && otherUserId
+      ? getDmRoomId(validCurrentUserId, otherUserId)
+      : channelId;
+    dbService.pruneExpiredCache(cacheRoomId, opts);
+    setMessagesByChannel((prevMap) => {
+      const list = prevMap[channelId];
+      if (!list) return prevMap;
+      const next = filterExpiredMessages(list, opts);
+      if (next === list) return prevMap;
+      try {
+        if (next.length === 0) {
+          localStorage.removeItem(`voys_cached_msgs_${channelId}`);
+        } else {
+          localStorage.setItem(`voys_cached_msgs_${channelId}`, JSON.stringify(next.slice(-100)));
+        }
+      } catch {}
+      return { ...prevMap, [channelId]: next };
+    });
+  }, [channelId, isDmChannel, validCurrentUserId, otherUserId]);
+
   const deleteMessage = useCallback(async (messageId) => {
     if (!messageId || !channelId) return false;
 
@@ -1002,5 +1028,6 @@ export const useRealtimeChat = (
     clearMessages,
     purgeUserMessages,
     deleteMessage,
+    pruneExpired,
   };
 };
