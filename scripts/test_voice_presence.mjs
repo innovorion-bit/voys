@@ -120,9 +120,9 @@ test('Offline/disconnected peers are removed even if stale channelCalls broadcas
   );
 });
 
-test('Contradicting global presence prunes stale call member after 1500ms grace window', () => {
-  // Within grace window (< 1500ms): keep member to prevent join/leave race flicker
-  const withinGrace = mergeChannelCallsWithPresences({
+// 12890ab: bekleme süresi kaldırıldı; seste olmadığını bildiren üye hemen budanır.
+test('Contradicting global presence prunes stale call member immediately', () => {
+  const effectiveCalls = mergeChannelCallsWithPresences({
     channelCalls: {
       [channelId]: { active: true, channelId, members: [userRain], receivedAt: 1000 },
     },
@@ -132,20 +132,7 @@ test('Contradicting global presence prunes stale call member after 1500ms grace 
     knownProfiles: groupMembers,
     currentUser,
   });
-  assert.equal(withinGrace[channelId]?.count, 1);
-
-  // Past grace window (>= 1500ms): prune member whose presence left voiceChannelId
-  const afterGrace = mergeChannelCallsWithPresences({
-    channelCalls: {
-      [channelId]: { active: true, channelId, members: [userRain], receivedAt: 1000 },
-    },
-    presences: {
-      'u-rain': { userId: 'u-rain', status: 'online', isOnline: true, voiceChannelId: null, receivedAt: 2600 },
-    },
-    knownProfiles: groupMembers,
-    currentUser,
-  });
-  assert.equal(afterGrace[channelId], undefined);
+  assert.equal(effectiveCalls[channelId], undefined);
 });
 
 test('Unconnected self is excluded even if stale presence or broadcast still lists self', () => {

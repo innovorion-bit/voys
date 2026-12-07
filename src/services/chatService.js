@@ -23,7 +23,6 @@ const signalVerifier = createSignalVerifier({
 
 class RealtimeChatService {
   constructor() {
-    this.socket = null;
     this.broadcastChannel = null;
     this.presenceBroadcastChannel = null;
     this.supabaseCallChannel = null;
@@ -74,79 +73,6 @@ class RealtimeChatService {
     this.room = initialRoom;
     this.setupBroadcastChannel(initialRoom);
     this.setupPresenceBroadcastChannel();
-
-    // The Socket.IO server only exists inside the Vite dev server (vite.config.js).
-    // Production (Vercel) has no socket endpoint, so only load the client in dev.
-    if (import.meta.env.DEV && !this.socket && !this.socketLoading && typeof window !== 'undefined') {
-      this.socketLoading = true;
-      import('socket.io-client')
-        .then(({ io }) => this.connectDevSocket(io))
-        .catch((err) => console.warn('Socket.IO load error:', err))
-        .finally(() => {
-          this.socketLoading = false;
-        });
-    }
-  }
-
-  connectDevSocket(io) {
-    if (this.socket) return;
-    try {
-      const socketUrl = window.location.origin;
-      this.socket = io(socketUrl, {
-        transports: ['websocket', 'polling'],
-        reconnectionAttempts: 5,
-        timeout: 5000,
-      });
-
-      this.socket.on('connect', () => {
-        this.emitLocal('connected', true);
-        this.socket.emit('join_room', this.room);
-        this.socket.emit('get_presences');
-      });
-
-      this.socket.on('receive_message', (msg) => {
-        if (msg.room === this.room) {
-          this.emitLocal('message', msg);
-        }
-      });
-
-      this.socket.on('receive_reaction', (data) => {
-        if (data.room === this.room) {
-          this.emitLocal('reaction', data);
-        }
-      });
-
-      this.socket.on('user_typing', (data) => {
-        if (data.room === this.room) {
-          this.emitLocal('typing', data);
-        }
-      });
-
-      // Realtime Presence listeners
-      this.socket.on('presence_updated', (data) => {
-        this.emitLocal('presence', data);
-      });
-
-      this.socket.on('presence_sync', (list) => {
-        this.emitLocal('all_presences', list);
-      });
-
-      // Realtime In-Chat Voice Call Status listener
-      this.socket.on('call_status_updated', (data) => {
-        this.emitLocal('call_status', data);
-      });
-
-      // Realtime message read receipt listener
-      this.socket.on('message_read', (data) => {
-        this.emitLocal('message_read', data);
-      });
-
-      this.socket.on('disconnect', () => {
-        this.emitLocal('connected', false);
-      });
-    } catch (err) {
-      console.warn('Socket.IO initialization error:', err);
-    }
   }
 
   setupBroadcastChannel(room) {
@@ -424,13 +350,7 @@ class RealtimeChatService {
 
   setRoom(newRoom) {
     if (!newRoom || this.room === newRoom) return;
-    const oldRoom = this.room;
     this.room = newRoom;
-
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('leave_room', oldRoom);
-      this.socket.emit('join_room', newRoom);
-    }
 
     this.setupBroadcastChannel(newRoom);
   }
@@ -441,11 +361,6 @@ class RealtimeChatService {
       room: this.room,
       sentAt: Date.now(),
     };
-
-    // 1. Emit via Socket.IO
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('send_message', formattedMsg);
-    }
 
     // 2. Emit via BroadcastChannel
     if (this.broadcastChannel) {
@@ -465,11 +380,6 @@ class RealtimeChatService {
       room: this.room,
       timestamp: Date.now(),
     };
-
-    // 1. Emit via Socket.IO
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('send_reaction', payload);
-    }
 
     // 2. Emit via BroadcastChannel
     if (this.broadcastChannel) {
@@ -516,12 +426,6 @@ class RealtimeChatService {
       } catch {}
     }
 
-    // 3. Socket.IO if connected
-    if (this.socket && this.socket.connected) {
-      try {
-        this.socket.emit('typing', data);
-      } catch {}
-    }
   }
 
   // Track active voice channel on global presence so non-joined group members see live participants
@@ -567,10 +471,6 @@ class RealtimeChatService {
     };
 
     this.currentPresencePayload = payload;
-
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('update_presence', payload);
-    }
 
     if (this.presenceBroadcastChannel) {
       this.presenceBroadcastChannel.postMessage({
@@ -653,9 +553,6 @@ class RealtimeChatService {
 
   // Request all presences from server/network
   requestPresences() {
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('get_presences');
-    }
     if (this.presenceBroadcastChannel) {
       this.presenceBroadcastChannel.postMessage({
         type: 'PRESENCE_REQUEST',
@@ -683,10 +580,6 @@ class RealtimeChatService {
   // Realtime in-chat voice call broadcast
   sendCallUpdate(callData) {
     if (!callData) return;
-
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('call_update', callData);
-    }
 
     if (this.presenceBroadcastChannel) {
       this.presenceBroadcastChannel.postMessage({
@@ -772,9 +665,6 @@ class RealtimeChatService {
       }
     }
 
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('call_query', payload);
-    }
   }
 
   // Broadcast account deletion event to connected clients and browser tabs
@@ -885,10 +775,6 @@ class RealtimeChatService {
       }
     }
 
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('delete_message', payload);
-    }
-
     this.emitLocal('delete_message', payload);
   }
 
@@ -931,10 +817,6 @@ class RealtimeChatService {
       }
     }
 
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('clear_chat', payload);
-    }
-
     this.emitLocal('clear_chat', payload);
   }
 
@@ -942,10 +824,6 @@ class RealtimeChatService {
   sendReadReceipt(roomId, readerId, otherUserId = null) {
     if (!roomId) return;
     const payload = { room: roomId, roomId, readerId, otherUserId, readAt: Date.now() };
-
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('message_read', payload);
-    }
 
     if (this.presenceBroadcastChannel) {
       try {
@@ -976,10 +854,6 @@ class RealtimeChatService {
     if (!roomId) return;
     const payload = { room: roomId, roomId, receiverId, senderId, deliveredAt: Date.now() };
 
-    if (this.socket && this.socket.connected) {
-      this.socket.emit('message_delivered', payload);
-    }
-
     if (this.presenceBroadcastChannel) {
       try {
         this.presenceBroadcastChannel.postMessage({
@@ -1005,10 +879,6 @@ class RealtimeChatService {
   disconnect() {
     this.activeVoiceChannelId = null;
     this.leavePresence();
-    if (this.socket) {
-      this.socket.disconnect();
-      this.socket = null;
-    }
     if (this.broadcastChannel) {
       this.broadcastChannel.close();
       this.broadcastChannel = null;

@@ -580,64 +580,6 @@ export const AuthProvider = ({ children }) => {
     }
   }, []);
 
-  // Quick Demo / Test Login helper
-  const loginAsDemo = useCallback(async (demoEmail = 'demo@standupp.local') => {
-    if (isSupabaseConfigured) {
-      try {
-        const { data, error } = await dbService.signIn(demoEmail, 'password123');
-        if (!error && data?.user) {
-          const normalized = buildNormalizedUser(data.user);
-          setUser(normalized);
-          setSession(data.session || { user: data.user });
-          await resizeToMainWindow();
-          toast.success('Giriş Yapıldı', {
-            description: `Hoş geldiniz, ${normalized.display_name}!`,
-          });
-          return { success: true, user: normalized };
-        }
-      } catch (e) {
-        console.warn('Supabase demo login attempt:', e);
-      }
-    }
-
-    const demoUser = {
-      id: 'demo-user-id-001',
-      email: demoEmail,
-      username: 'demo_user',
-      display_name: 'Demo Kullanıcı',
-      avatar_url: '',
-      status: 'online',
-      substatus: 'Çevrimiçi',
-    };
-    setUser(demoUser);
-    setSession({ user: demoUser });
-    await resizeToMainWindow();
-    toast.success('Hızlı Test Girişi Başarılı', {
-      description: 'Demo test kullanıcısı olarak oturum açıldı.',
-    });
-    return { success: true, user: demoUser };
-  }, [buildNormalizedUser]);
-
-  // Local offline login handler
-  const loginLocally = useCallback(async (email, password = '') => {
-    try {
-      const res = await localDb.signInWithPassword({ email, password });
-      if (res?.data?.user) {
-        const normalized = buildNormalizedUser(res.data.user);
-        setUser(normalized);
-        setSession(res.data.session);
-        await resizeToMainWindow();
-        toast.success('Yerel Mod ile Giriş Yapıldı', {
-          description: `Giriş yapıldı: ${normalized.display_name}`,
-        });
-        return { success: true, user: normalized };
-      }
-      return { success: false, error: res?.error };
-    } catch (e) {
-      return { success: false, error: e };
-    }
-  }, [buildNormalizedUser]);
-
   // Synchronous user state updater to keep AuthContext in sync with profile edits
   const updateUser = useCallback((partial) => {
     setUser((prev) => {
@@ -653,14 +595,12 @@ export const AuthProvider = ({ children }) => {
     loading,
     isPasswordRecovery,
     login,
-    loginLocally,
     register,
     logout,
     resetPassword,
     updatePassword,
     updateEmail,
     updateUser,
-    loginAsDemo,
     isSupabaseConfigured,
   };
 

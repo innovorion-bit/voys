@@ -1622,7 +1622,7 @@ export const dbService = {
             .in('id', targetIds);
           if (Array.isArray(stillExists) && stillExists.length > 0) {
             throw new Error(
-              'Grup Supabase veritabanından silinemedi (RLS yetkisi eksik). Lütfen supabase/schema.sql dosyasındaki güncel politikaları SQL Editor üzerinden çalıştırın.'
+              'Grup silinemedi: bu işlem için grup yöneticisi olmanız gerekiyor.'
             );
           }
         }

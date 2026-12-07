@@ -159,7 +159,8 @@ test('Last participant leaving emits ended payload and removes local channel cal
   assert.equal(result.nextChannelCalls[channelId], undefined);
 });
 
-test('Joining another call preserves existing members from effectiveChannelCalls', () => {
+// 12890ab: presence kaydı olmayan üye "hayalet" sayılır ve listeye taşınmaz.
+test('Joining another call keeps only members that are present in voice', () => {
   const joinPayload = buildJoinCallPayload({
     channelCalls: {},
     effectiveChannelCalls: {
@@ -175,10 +176,10 @@ test('Joining another call preserves existing members from effectiveChannelCalls
   });
 
   assert.equal(joinPayload.active, true);
-  assert.equal(joinPayload.count, 3);
+  assert.equal(joinPayload.count, 2);
   assert.deepEqual(
     joinPayload.members.map((m) => m.id).sort(),
-    [userA.id, userB.id, userC.id]
+    [userA.id, userB.id]
   );
   assert.equal(joinPayload.initiator.id, userB.id);
 });
@@ -315,7 +316,8 @@ test('mergeChannelCallsWithPresences always includes connected user in activeCal
   assert.equal(merged[channelId]?.initiator.id, userB.id);
 });
 
-test('Legacy client heartbeat without voiceChannelId property does not get pruned after 1500ms', () => {
+// 12890ab: seste olduğunu bildirmeyen üye listede tutulmaz.
+test('Member whose presence reports no voice channel is not listed', () => {
   const merged = mergeChannelCallsWithPresences({
     channelCalls: {
       [channelId]: { channelId, active: true, members: [userB], receivedAt: 1000 },
@@ -327,8 +329,7 @@ test('Legacy client heartbeat without voiceChannelId property does not get prune
     currentUser: userA,
   });
 
-  assert.equal(merged[channelId]?.count, 1);
-  assert.equal(merged[channelId]?.members[0].id, userB.id);
+  assert.equal(merged[channelId], undefined);
 });
 
 console.log('All voice call leave/join preservation tests passed!');

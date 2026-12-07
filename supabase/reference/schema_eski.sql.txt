@@ -1,3 +1,7 @@
+-- ⚠️ ÇALIŞTIRMAYIN. Bu dosya yalnızca tablo yapısı için eski bir başvurudur.
+-- İçindeki erişim kuralları gevşektir ve kapatılmış güvenlik açıklarını geri getirir.
+-- Güncel kurallar: supabase/migrations/
+
 -- ==============================================================================
 -- Voys Supabase Database Schema & RLS Policies (Idempotent / Tekrar Çalıştırılabilir)
 -- Run this script in Supabase Dashboard -> SQL Editor -> New Query -> Run

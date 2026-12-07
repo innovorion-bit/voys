@@ -11,7 +11,7 @@ Voys, gerçek zamanlı sesli sohbet + mesajlaşma platformudur (Discord benzeri:
 - Canlı siteye curl ile sık istek atma: Vercel bot koruması IP'ye "Security Checkpoint" (403) gösterir. Doğrulamayı yerleşik tarayıcıyla yap.
 - Rust/Tauri tarafındaki (`src-tauri/`) değişiklikler ise F5 ile gelmez; yeni installer (`npm run tauri:build`) gerektirir.
 - Supabase şema değişiklikleri ve Edge Function'lar (`supabase/functions/`) canlı veritabanını etkiler; elle (Dashboard → SQL Editor) uygulanır, geriye uyumlu tut.
-- `supabase/schema.sql` canlı veritabanıyla **birebir değil** (canlıda ek politikalar/RPC'ler vardı: `mark_channel_read`, `get_unread_channel_counts`, `get_unread_dm_counts`). Yeni DB değişikliklerini `supabase/migrations/YYYYMMDD_ad.sql` olarak, tek transaction ve tekrar çalıştırılabilir şekilde yaz. RLS politikalarının güncel kaynağı `supabase/migrations/20261206_harden_rls.sql`; depolama politikaları ve okunmamış sayaç RPC'leri için `20261207_harden_storage_rpc.sql` (2026-12-07'de uygulandı).
+- `supabase/reference/schema_eski.sql.txt` yalnızca eski başvurudur (**çalıştırma**: gevşek kurallar içerir); canlı veritabanıyla birebir değil (canlıda ek politikalar/RPC'ler vardı: `mark_channel_read`, `get_unread_channel_counts`, `get_unread_dm_counts`). Yeni DB değişikliklerini `supabase/migrations/YYYYMMDD_ad.sql` olarak, tek transaction ve tekrar çalıştırılabilir şekilde yaz. RLS politikalarının güncel kaynağı `supabase/migrations/20261206_harden_rls.sql`; depolama politikaları ve okunmamış sayaç RPC'leri için `20261207_harden_storage_rpc.sql` (2026-12-07'de uygulandı).
 
 - **Özel gerçek zamanlı kanallar:** `supabase/migrations/20261208_private_realtime.sql` (2026-12-07'de uygulandı). Sesli oda ve ortak sinyal kanalları `private: true`; yeni bir broadcast/presence kanalı eklersen `realtime.messages` politikasına da ekle, yoksa bağlanamaz. Sesli oda anahtarı SQL (`voice_room_key`) ile istemci (`canonicalChannelId` + güvenli karakter) arasında aynı kalmalı. Yıkıcı sinyaller `src/utils/signalVerification.js` ile veritabanından doğrulanır; sinyali veritabanı işleminden **sonra** gönder. Supabase "Allow public access" ayarı açık kalmalı (tablo dinleyen kanallar açık).
 
@@ -24,7 +24,7 @@ Voys, gerçek zamanlı sesli sohbet + mesajlaşma platformudur (Discord benzeri:
 - **Ses/görüntü:** PeerJS (WebRTC) — `src/services/peerService.js`, `src/hooks/useVoiceWebRTC.js`; gürültü engelleme `@sapphi-red/web-noise-suppressor`.
 - **Masaüstü:** Tauri 2 (`src-tauri/`): global push-to-talk dinleyici (`ptt.rs`, Win32 `GetAsyncKeyState`), oyun algılama/rich presence (`activity.rs`), görev çubuğu rozeti, harici URL açma.
 - **TURN (ses aktarıcı):** ICE sunucuları `src/utils/iceServers.js` ile çözülür. Koda gömülü herkese açık `openrelayproject` TURN'ü birçok ağdan erişilemiyor (2026-12-06'da relay adayı alınamadı) → ses bazı kişilere gidip bazılarına gitmiyordu. Çalışan TURN için Vercel env: `VITE_ICE_SERVERS_URL` (JSON dizi döndüren URL, örn. Metered) ya da `VITE_TURN_URLS` + `VITE_TURN_USERNAME` + `VITE_TURN_CREDENTIAL`. Env değişince yeniden deploy gerekir (build-time).
-- **Socket.IO:** sunucusu yalnızca Vite dev server içinde gömülü (`vite.config.js` → `socketServerPlugin`). Prod'da (Vercel) socket sunucusu yok; gerçek zamanlılık Supabase realtime + BroadcastChannel üzerinden yürür. Socket'e bağımlı yeni özellik ekleme.
+- Gerçek zamanlılık Supabase realtime + BroadcastChannel üzerinden yürür; ayrı bir socket sunucusu yoktur.
 
 ## Yapı
 
@@ -37,7 +37,7 @@ src/
   services/              chatService, peerService, shortcutService
   lib/supabase.js        Supabase istemcisi + veri erişim yardımcıları, admin sabitleri
   utils/                 saf mantık (DM izolasyonu, presence/üye hesapları, purge, linkify, ...)
-supabase/                schema.sql + edge functions (admin-delete-user, admin-telemetry, storage-cleanup)
+supabase/                migrations + reference + edge functions (admin-delete-user, admin-telemetry, storage-cleanup)
 scripts/                 test_*.mjs (saf util testleri), dev-tauri.mjs
 src-tauri/               Tauri masaüstü kabuğu (Rust)
 public/                  statik dosyalar; Voys_1.0.0_x64-setup.exe indirme sayfasından sunulur
@@ -48,7 +48,7 @@ Admin: `ADMIN_USER_ID` / `ADMIN_EMAIL` sabitleri `src/lib/supabase.js` içinde; 
 ## Komutlar
 
 ```
-npm run dev          # Vite dev server (5173) + gömülü socket.io
+npm run dev          # Vite dev server (5173)
 npm run build        # prod build → dist/
 npm run lint         # oxlint
 npm run tauri:dev    # masaüstü dev (mevcut 5173 sunucusuna bağlanır ya da başlatır)
@@ -56,11 +56,9 @@ npm run tauri:build  # Windows installer
 node scripts/test_<ad>.mjs   # testler; test runner yok, her script tek başına çalışır
 ```
 
-⚠️ `scripts/test_multiuser_simulation.mjs` **canlı veritabanına yazar** (test kullanıcısı kaydeder, admin hesabına arkadaşlık isteği yollar, tam temizlemez). Kullanıcı açıkça istemeden çalıştırma.
-
-Hepsini çalıştırmak (bash, canlıya yazan hariç):
+Hepsini çalıştırmak (bash):
 ```
-for f in scripts/test_*.mjs; do case "$f" in *multiuser_simulation*) continue;; esac; node "$f" >/dev/null 2>&1 && echo "OK $f" || echo "FAIL $f"; done
+for f in scripts/test_*.mjs; do node "$f" >/dev/null 2>&1 && echo "OK $f" || echo "FAIL $f"; done
 ```
 
 Bilinen durum (2026-12-06 devralma): `test_voice_call_leave.mjs` ve `test_voice_presence.mjs` başarısız — presence/ghost-peer budama davranışı değişmiş, testler güncellenmemiş. Lint yalnızca uyarı veriyor.
