@@ -3,7 +3,8 @@ import { toast } from 'sonner';
 import { AuthContext } from './authContextDef';
 import { supabase, dbService, localDb, isSupabaseConfigured, ADMIN_USER_ID, ADMIN_EMAIL } from '../lib/supabase';
 import { chatService } from '../services/chatService';
-import { resizeToMainWindow, resizeToLoginWindow, resizeToSplashWindow } from '../utils/windowManager';
+import { resizeToMainWindow, resizeToLoginWindow, resizeToSplashWindow, isTauriEnvironment } from '../utils/windowManager';
+import { getRemainingLoadingMs } from '../utils/loadingDelay';
 import { normalizeUserId, purgeUserFromStorage } from '../utils/userPurge';
 
 const isDefinitiveMissingUserAuthError = (error) => {
@@ -144,7 +145,6 @@ export const AuthProvider = ({ children }) => {
     let loadingTimer = null;
     let hasResolvedUser = false;
     const authInitStartTime = Date.now();
-    const MIN_LOADING_TIME_MS = 3200; // Keep loading screen visible smoothly in small window for ~3.2s to show updates loading
 
     // Ensure desktop app starts in compact splash window on every startup
     resizeToSplashWindow();
@@ -153,8 +153,10 @@ export const AuthProvider = ({ children }) => {
       if (hasUser) {
         hasResolvedUser = true;
       }
-      const elapsed = Date.now() - authInitStartTime;
-      const remaining = Math.max(0, MIN_LOADING_TIME_MS - elapsed);
+      const remaining = getRemainingLoadingMs({
+        isDesktop: isTauriEnvironment(),
+        elapsedMs: Date.now() - authInitStartTime,
+      });
       const applyLoaded = () => {
         if (!isMountedRef.current) return;
         setLoading(false);
