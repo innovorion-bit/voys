@@ -1442,10 +1442,16 @@ export const ChatArea = React.memo(({
     noClick: true,
     noKeyboard: true,
     maxSize: 50 * 1024 * 1024, // 50MB
-    onDrop: async (acceptedFiles) => {
+    onDrop: async (acceptedFiles, _rejections, event) => {
       dragCounterRef.current = 0;
       setIsWindowDragging(false);
       if (acceptedFiles && acceptedFiles.length > 0) {
+        // Ctrl+V also lands here: queue pasted files so the user decides when to send
+        if (event?.type === 'paste') {
+          handleFilesSelected(acceptedFiles);
+          textInputRef.current?.focus();
+          return;
+        }
         await handleDirectDropAndUpload(acceptedFiles);
       }
     },
